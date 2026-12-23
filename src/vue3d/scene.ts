@@ -487,6 +487,26 @@ export class Vue3D {
   }
 
   /** Tuiles déjà jouées. dernieres = cases du dernier coup (mises en évidence). */
+  private matsLisere = new Map<string, THREE.MeshBasicMaterial>();
+  private geoBande = new THREE.RingGeometry(0.455 * Math.SQRT2, 0.535 * Math.SQRT2, 4, 1, Math.PI / 4).rotateX(Math.PI / 2);
+  /** Liseré de couleur autour d'une tuile : il suit sa forme et ne dépasse que sur le bord. */
+  private lisere(couleur: string, largeur: number, mat?: THREE.MeshBasicMaterial) {
+    let m = mat ?? this.matsLisere.get(couleur);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color: couleur, side: THREE.BackSide });
+      this.matsLisere.set(couleur, m);
+    }
+    const coque = new THREE.Mesh(this.geoTuile, m);
+    coque.scale.set(1 + largeur, 0.9, 1 + largeur);
+    coque.name = 'lisere';
+    // les arêtes du plateau autour de la case prennent la même couleur (bande à plat, au niveau des arêtes)
+    const bande = new THREE.Mesh(this.geoBande, m);
+    bande.scale.set(1 / (1 + largeur), 1, 1 / (1 + largeur));
+    bande.position.y = (CREUX + 0.004) / 0.9;
+    coque.add(bande);
+    return coque;
+  }
+
   private volantes: THREE.Mesh[] = [];
   afficherGrille(grille: Grille, dernieres: Array<[number, number]> = [], duMot: Array<[number, number]> = []) {
     this.montrerFantomes(null);
@@ -502,12 +522,14 @@ export class Vue3D {
         const t = this.nouvelleTuile(cas.lettre, cas.joker);
         t.userData.case = [l, c];
         if (dernieres.some(([a, b]) => a === l && b === c)) {
-          // dernier coup joué : tuile légèrement dorée
+          // lettre posée au dernier coup : liseré doré bien visible, tuile à peine teintée
           const m = (t.material as THREE.MeshPhysicalMaterial).clone();
-          m.color.set('#ffe7a8');
-          m.emissive.set('#5a3d00');
-          m.emissiveIntensity = 0.35;
+          m.color.set('#fff0c8');
           t.material = m;
+          t.add(this.lisere('#ffab1f', 0.1));
+        } else if (duMot.some(([a, b]) => a === l && b === c)) {
+          // lettre déjà là qui complète le mot du dernier coup : liseré fin et pâle
+          t.add(this.lisere('#c9b27a', 0.05));
         }
         const p = this.centreCase(l, c);
         t.position.copy(p);
@@ -519,20 +541,6 @@ export class Vue3D {
         this.posees.add(t);
       }),
     );
-    const cadre = (l: number, c: number, epaisseur: number, couleur: string, opacite: number) => {
-      const marque = new THREE.Mesh(
-        new THREE.RingGeometry(0.5 - epaisseur, 0.5 + epaisseur * 0.4, 4, 1, Math.PI / 4),
-        new THREE.MeshBasicMaterial({ color: couleur, transparent: true, opacity: opacite, depthWrite: false }),
-      );
-      marque.rotation.x = -Math.PI / 2;
-      marque.scale.setScalar(Math.SQRT2 * 0.98);
-      marque.position.copy(this.centreCase(l, c)).setY(SURFACE + 0.235); // posé sur la tuile, autour de sa face
-      this.dernierCoup.add(marque);
-    };
-    // lettres qui étaient déjà là et font partie du mot : contour fin et pâle
-    for (const [l, c] of duMot) cadre(l, c, 0.05, '#ffd98a', 0.9);
-    // lettres posées à ce coup : contour épais et doré
-    for (const [l, c] of dernieres) cadre(l, c, 0.13, '#ff9a1a', 1);
   }
 
   /** Lettres du joueur humain sur son chevalet (toutes les poses provisoires sont annulées). */
@@ -687,19 +695,14 @@ export class Vue3D {
     return !this.tuilesJoueur.some((t) => t !== sauf && 'ligne' in t.ou && t.ou.ligne === l && t.ou.colonne === c);
   }
 
-  /** Contours bleus qui pulsent autour des lettres posées mais pas encore validées. */
-  private enAttente = new THREE.Group();
-  private matEnAttente = new THREE.MeshBasicMaterial({ color: '#6fd6ff', transparent: true, opacity: 1, depthWrite: false });
-  private geoEnAttente = new THREE.RingGeometry(0.37, 0.52, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2);
+  /** Liseré bleu qui pulse autour des lettres posées mais pas encore validées. */
+  private matEnAttente = new THREE.MeshBasicMaterial({ color: '#4fc8ff', side: THREE.BackSide });
   private marquerEnAttente() {
-    if (!this.enAttente.parent) this.scene.add(this.enAttente);
-    this.enAttente.clear();
     for (const t of this.tuilesJoueur) {
-      if ('chevalet' in t.ou) continue;
-      const m = new THREE.Mesh(this.geoEnAttente, this.matEnAttente);
-      m.scale.setScalar(Math.SQRT2 * 0.98);
-      m.position.copy(this.centreCase(t.ou.ligne, t.ou.colonne)).setY(SURFACE + 0.24);
-      this.enAttente.add(m);
+      const deja = t.objet.getObjectByName('lisere');
+      const pose = !('chevalet' in t.ou);
+      if (pose && !deja) t.objet.add(this.lisere('', 0.12, this.matEnAttente));
+      if (!pose && deja) t.objet.remove(deja);
     }
   }
 
@@ -994,7 +997,7 @@ export class Vue3D {
     const dt = Math.min(0.05, this.horloge.getDelta());
     this.animations = this.animations.filter((a) => a(dt));
     this.animerFlammes(dt);
-    this.matEnAttente.opacity = 0.6 + 0.4 * Math.sin(this.tempsFlammes * 5);
+    this.matEnAttente.color.setHSL(0.55, 1, 0.55 + 0.2 * Math.sin(this.tempsFlammes * 5)); // pulse doucement
     const k = 1 - Math.pow(0.0005, dt); // amorti indépendant de la cadence
     for (const t of this.tuilesJoueur) {
       // vue de dessus : les lettres du chevalet sont montrées en 2D, pas en 3D
