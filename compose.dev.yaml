@@ -18,7 +18,12 @@ services:
     command: ["node", "serveur.mjs"]
     environment:
       DONNEES: /donnees
-      ADMINS: ${LETTRE_ADMINS:-}
+      ORIGINE: https://dev-lettre.deflotte.fr
+    # réglages d'envoi des courriels (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_FROM_NAME) :
+    # fichier hors de Git, voir serveur/courriel.exemple.env
+    env_file:
+      - path: ./serveur/courriel.env
+        required: false
     volumes:
       - ./serveur:/app:ro
       - donnees:/donnees

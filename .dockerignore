@@ -4,3 +4,4 @@ dist
 public/dico/mots.bin
 public/dico/courants.bin
 public/dico/faciles.bin
+serveur/courriel.env

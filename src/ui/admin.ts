@@ -39,15 +39,37 @@ export async function ecranAdmin(app: HTMLElement) {
   );
   ecran.append(entete);
 
-  let moi: { admin: boolean; email: string | null };
+  let moi: { admin: boolean; courriel: boolean };
   try {
+    // arrivée par le lien reçu par courriel : on l'échange contre une session, puis on l'efface de l'adresse
+    const jeton = new URLSearchParams(location.search).get('jeton');
+    if (jeton) {
+      history.replaceState(null, '', '/admin');
+      try {
+        await api('/api/admin/connexion', { jeton });
+      } catch (e) {
+        ecran.append(h('div', { class: 'panneau' }, h('p', {}, e instanceof Error ? e.message : String(e))));
+      }
+    }
     moi = await api('/api/admin/moi');
   } catch {
     ecran.append(h('div', { class: 'panneau' }, h('p', {}, 'Le serveur ne répond pas.')));
     return;
   }
   if (!moi.admin) {
-    ecran.append(h('div', { class: 'panneau' }, h('h2', {}, 'Accès réservé'), h('p', { class: 'note' }, 'Cette page est réservée à l’administrateur.')));
+    const etat = h('p', { class: 'note' }, 'Un lien de connexion va être envoyé par courriel à l’administrateur. Il est valable 15 minutes.');
+    const bouton = h('button', { class: 'btn principal' }, 'M’envoyer un lien de connexion') as HTMLButtonElement;
+    bouton.addEventListener('click', async () => {
+      bouton.disabled = true;
+      try {
+        await api('/api/admin/lien', {});
+        etat.textContent = 'C’est envoyé. Ouvre le lien reçu par courriel (valable 15 minutes, une seule fois).';
+      } catch (e) {
+        etat.textContent = `Envoi impossible : ${e instanceof Error ? e.message : e}`;
+        bouton.disabled = false;
+      }
+    });
+    ecran.append(h('div', { class: 'panneau' }, h('h2', {}, 'Connexion'), etat, h('div', { class: 'ligne-boutons' }, bouton)));
     return;
   }
 
@@ -154,7 +176,9 @@ export async function ecranAdmin(app: HTMLElement) {
           h('div', { class: 'ligne' }, h('div', { class: 'champ' }, champMot), h('div', { class: 'champ', style: { flex: '0' } }, h('button', { class: 'btn principal', onclick: () => void tester() }, 'Tester'))),
           verdict,
         ),
-        h('p', { class: 'note', style: { marginTop: '12px' } }, `Connecté : ${moi.email ?? '?'}`),
+        h('div', { class: 'ligne-boutons', style: { marginTop: '12px' } },
+          h('button', { class: 'btn', onclick: async () => { await api('/api/admin/deconnexion', {}); location.reload(); } }, 'Se déconnecter'),
+        ),
       ),
     ),
   );

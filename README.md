@@ -43,5 +43,6 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 - `outils/mots-faciles.txt` (28 969) : lemmes de fréquence ≥ 20, sans les temps rares (passé simple, imparfait du
   subjonctif) — vocabulaire de l'ordinateur débutant. Le niveau 3 utilise tout le dictionnaire.
 - Corrections des joueurs (mot accepté / refusé pendant une partie) : `serveur/serveur.mjs`, partagées par tous,
-  journal et annulation sur `/admin` (accès : personne connectée par Cloudflare Access ; variable `LETTRE_ADMINS`
-  pour restreindre à certaines adresses).
+  journal et annulation sur `/admin`. Accès : bouton « M'envoyer un lien de connexion » ; le lien (15 min, usage unique)
+  part toujours à l'adresse fixée dans `serveur/serveur.mjs` et ouvre une session de 30 jours. Envoi par SMTP :
+  `serveur/courriel.env` (hors Git, modèle `serveur/courriel.exemple.env`).
