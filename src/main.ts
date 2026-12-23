@@ -160,7 +160,11 @@ async function ouvrirPartie(depart: Partie) {
   const btnPasser = bouton('', icones.passer, 'Passer', () => passer(), 'Passer mon tour');
   const btnRappeler = bouton('', icones.rappeler, 'Reprendre', () => vue!.rappeler(), 'Reprendre les lettres posées');
   const btnMelanger = bouton('', icones.melanger, 'Mélanger', () => vue!.melanger());
-  const barre = h('div', { class: 'barre' }, btnRappeler, btnMelanger, btnEchanger, btnPasser, boutonJouer);
+  // mode débutant : un bouton d'aide, sans limite
+  const debutant = (partie.joueurs[ordi].niveau ?? 1) <= 1;
+  const btnIndice = bouton('indice', icones.indice, 'Indice', () => void ouvrirIdees(), 'Des idées de mots');
+  const barre = h('div', { class: 'barre' }, btnRappeler, btnMelanger, btnEchanger, btnPasser, debutant ? btnIndice : null, boutonJouer);
+  const panneauIdees = h('div', { class: 'idees', hidden: true });
   const ecran = h('div', { class: 'jeu' },
     toile,
     h('div', { class: 'hud-haut' },
@@ -169,7 +173,7 @@ async function ouvrirPartie(depart: Partie) {
       h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => vue!.basculerVue() }),
       h('button', { class: 'btn icone', title: 'Journal des coups', html: icones.journal, onclick: () => (journal.hidden = !journal.hidden) }),
     ),
-    message, journal,
+    message, journal, panneauIdees,
     h('div', { class: 'hud-bas' }, barre),
     chargement,
   );
@@ -244,6 +248,8 @@ async function ouvrirPartie(depart: Partie) {
     sac.replaceChildren(h('b', {}, String(partie.sac.length)), 'dans le sac');
     btnEchanger.disabled = !echangePossible(partie) || partie.tour !== humain;
     btnPasser.disabled = partie.tour !== humain || partie.terminee;
+    btnIndice.disabled = partie.tour !== humain || partie.terminee;
+    if (partie.tour !== humain) fermerIdees();
     remplirJournal();
   }
 
@@ -374,6 +380,84 @@ async function ouvrirPartie(depart: Partie) {
     ));
   }
 
+  // ------------------------------------------------------------ aide (mode débutant)
+  const NOM_BONUS: Record<string, string> = { L2: 'Lettre ×2', L3: 'Lettre ×3', M2: 'Mot ×2', M3: 'Mot ×3' };
+  const TITRES: Record<string, string> = {
+    facile: 'Un mot facile',
+    bonus: 'Sur une case bonus',
+    garde: 'En gardant tes bonnes lettres',
+    beau: 'Le plus beau coup',
+  };
+
+  function fermerIdees() {
+    panneauIdees.hidden = true;
+    panneauIdees.classList.remove('replie');
+    vue?.montrerFantomes(null);
+  }
+
+  function noterAide(genre: string, montree: boolean) {
+    const aides = [...(partie.aides ?? [])];
+    const tour = partie.historique.length;
+    const deja = aides.find((a) => a.tour === tour && a.genre === genre);
+    if (deja) deja.montree ||= montree;
+    else aides.push({ tour, genre, montree });
+    partie = { ...partie, aides };
+    stockage.enregistrerPartieEnCours(partie);
+  }
+
+  async function ouvrirIdees() {
+    if (partie.tour !== humain || partie.terminee) return;
+    if (!panneauIdees.hidden) return fermerIdees();
+    panneauIdees.hidden = false;
+    const fermer = h('button', { class: 'btn icone fermer', 'aria-label': 'Fermer', onclick: fermerIdees }, '×');
+    panneauIdees.replaceChildren(h('div', { class: 'entete-idees' }, h('h3', {}, 'Des idées'), fermer), h('p', { class: 'note' }, 'Je cherche…'));
+    const liste = await moteur.idees(partie);
+    if (panneauIdees.hidden) return;
+    if (!liste.length) {
+      panneauIdees.replaceChildren(h('div', { class: 'entete-idees' }, h('h3', {}, 'Des idées'), fermer),
+        h('p', {}, 'Je ne trouve aucun mot avec ces lettres. Tu peux échanger des lettres.'));
+      return;
+    }
+    const cartes = liste.map((idee) => {
+      const n = idee.mot.length;
+      const sens = idee.horizontal ? 'à l’horizontale' : 'à la verticale';
+      const avec = idee.lettreCle ? `, avec ton ${idee.lettreCle}` : '';
+      const surBonus = idee.bonus ? `, qui passe sur une case ${NOM_BONUS[idee.bonus]}` : '';
+      const garde = idee.garde.includes('?') ? 'ton joker' : idee.garde.includes('S') ? 'ton S' : 'tes bonnes lettres';
+      const texte =
+        idee.genre === 'facile' ? `Un petit mot de ${n} lettres${avec}, ${sens}.`
+        : idee.genre === 'bonus' ? `Un mot de ${n} lettres${surBonus}${avec}.`
+        : idee.genre === 'garde' ? `Un mot de ${n} lettres qui garde ${garde} pour plus tard.`
+        : `Un mot de ${n} lettres${avec}${surBonus}.`;
+      const corps = h('div', { class: 'corps-idee' }, h('p', {}, texte));
+      const carte = h('div', { class: `idee ${idee.genre}` },
+        h('div', { class: 'haut-idee' }, h('b', {}, TITRES[idee.genre]), h('span', { class: 'points-idee' }, `${idee.coup.points} pts`)),
+        corps,
+      );
+      const montrer = h('button', { class: 'btn petit' }, 'Montrer');
+      montrer.addEventListener('click', () => {
+        // une seule idée montrée à la fois ; le panneau se replie pour laisser voir le plateau
+        panneauIdees.querySelectorAll('.idee.ouverte').forEach((x) => x !== carte && x.classList.remove('ouverte'));
+        carte.classList.add('ouverte');
+        panneauIdees.classList.add('replie');
+        vue!.montrerFantomes(idee.coup.poses);
+        noterAide(idee.genre, true);
+        corps.replaceChildren(
+          h('div', { class: 'mot-idee' }, ...idee.mot.split('').map((l) => h('span', {}, l)),
+            idee.coup.mots.length > 1 ? h('small', { class: 'note' }, ` + ${idee.coup.mots.slice(1).map((m) => m.mot).join(', ')}`) : ''),
+          h('div', { class: 'ligne-boutons' },
+            h('button', { class: 'btn petit', onclick: () => { panneauIdees.classList.remove('replie'); carte.classList.remove('ouverte'); vue!.montrerFantomes(null); corps.replaceChildren(h('p', {}, texte), montrer); } }, 'Autres idées'),
+            h('button', { class: 'btn principal petit', onclick: () => { vue!.poserCoup(idee.coup.poses); fermerIdees(); } }, 'Le poser'),
+          ),
+        );
+      });
+      corps.append(montrer);
+      noterAide(idee.genre, false);
+      return carte;
+    });
+    panneauIdees.replaceChildren(h('div', { class: 'entete-idees' }, h('h3', {}, 'Des idées'), fermer), ...cartes);
+  }
+
   async function appliquer(coup: Coup) {
     partie = jouerCoup(partie, coup);
     stockage.enregistrerPartieEnCours(partie.terminee ? null : partie);
@@ -382,6 +466,7 @@ async function ouvrirPartie(depart: Partie) {
 
   async function jouerHumain() {
     if (!coupPret || partie.tour !== humain) return;
+    fermerIdees();
     const ordre = vue!.ordreChevalet();
     const coup = coupPret;
     coupPret = null;
@@ -533,7 +618,7 @@ else accueil();
 async function maquette(coups: number) {
   if (!stockage.profil()) stockage.enregistrerProfil({ nom: 'Maxence', creeLe: new Date().toISOString(), niveau: 2 });
   await demarrerMoteur();
-  let p = nouvellePartie(stockage.regles(), [{ nom: stockage.profil()!.nom, ordinateur: false }, { nom: 'Ordinateur', ordinateur: true, niveau: 2 }], 20261223);
+  let p = nouvellePartie(stockage.regles(), [{ nom: stockage.profil()!.nom, ordinateur: false }, { nom: 'Ordinateur', ordinateur: true, niveau: Number(params.get('niveau')) || 2 }], 20261223);
   for (let i = 0; i < coups && !p.terminee; i++) p = jouerCoup(p, await moteur.coupOrdinateur(p, 3));
   if (p.tour !== 0 && !p.terminee) p = jouerCoup(p, await moteur.coupOrdinateur(p, 3));
   await ouvrirPartie(p);

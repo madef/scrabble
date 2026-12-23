@@ -4,6 +4,7 @@ import { chargerDictionnaire } from './dico';
 import { Lexique } from './lexique';
 import { creerHasard, deriverGraine } from './hasard';
 import { choisirCoup, meilleursCoups } from './ordinateur';
+import { idees } from './indices';
 import { verifierPose } from './partie';
 import type { Reponse, Requete } from './protocole';
 
@@ -61,6 +62,9 @@ async function traiter(r: Requete): Promise<Reponse> {
       return { id: r.id, ok: true, resultat: meilleursCoups(r.partie, d, r.n, lx.aDesRetraits ? (m) => lx.contient(m) : undefined) };
     case 'contient':
       return { id: r.id, ok: true, resultat: lx.contient(r.mot) };
+    case 'idees':
+      // l'aide ne propose que des mots courants, que le joueur débutant a des chances de connaître
+      return { id: r.id, ok: true, resultat: idees(r.partie, d, lx.courants ? (m) => lx.courant(m) : (m) => lx.contient(m)) };
     case 'statut':
       return { id: r.id, ok: true, resultat: lx.statut(r.mot) };
   }

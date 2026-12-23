@@ -252,3 +252,43 @@ html, body, .jeu { touch-action: none; }
 .admin select, .admin .champ input { background: rgba(0, 0, 0, 0.25); border: 1px solid var(--bord); border-radius: 12px; padding: 0.6em 0.8em; }
 .admin { touch-action: auto; }
 a.btn { text-decoration: none; color: inherit; }
+
+/* ------------------------------------------------------------ idées (mode débutant) */
+.barre .btn.indice { color: #f3d98f; }
+.idees {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(max(12px, env(safe-area-inset-bottom)) + 74px);
+  width: min(460px, calc(100% - 20px)); max-height: 52vh; overflow-y: auto; z-index: 4;
+  background: var(--carte); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(243, 217, 143, 0.35); border-radius: 18px; padding: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+  animation: monte 0.2s ease-out; touch-action: pan-y;
+}
+.idees[hidden] { display: none; }
+.entete-idees { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.entete-idees h3 { font-size: 1.05rem; color: #f3d98f; }
+.entete-idees .fermer { width: 2em; height: 2em; font-size: 1.2rem; }
+.idee { border: 1px solid var(--bord); border-radius: 14px; padding: 10px 12px; margin-top: 8px; background: rgba(0, 0, 0, 0.18); transition: border-color 0.2s, background 0.2s; }
+.idee.ouverte { border-color: rgba(243, 217, 143, 0.6); background: rgba(243, 217, 143, 0.07); }
+.haut-idee { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.haut-idee b { font-size: 0.9rem; }
+.points-idee { font: 800 1rem var(--serif); color: var(--or); white-space: nowrap; }
+.corps-idee p { margin: 4px 0 8px; font-size: 0.88rem; color: var(--texte); opacity: 0.9; line-height: 1.35; }
+.corps-idee .note { margin-top: -2px; }
+.idee.facile .haut-idee b::before { content: '● '; color: var(--vert); }
+.idee.bonus .haut-idee b::before { content: '● '; color: #c98f3e; }
+.idee.garde .haut-idee b::before { content: '● '; color: #b9c9ee; }
+.idee.beau .haut-idee b::before { content: '● '; color: var(--or); }
+.mot-idee { display: flex; gap: 4px; margin: 6px 0 4px; flex-wrap: wrap; }
+.mot-idee span { width: 30px; height: 30px; border-radius: 5px; display: grid; place-items: center; background: linear-gradient(160deg, #f8f1e0, #e4d7b9); color: #16120e; font: 700 1rem var(--sans); box-shadow: 0 2px 0 #c8b78f; }
+@media (max-width: 640px) { .idees { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 78px); } }
+/* idée montrée : seule sa carte reste, en bas, le plateau est visible */
+.idees.replie { max-height: none; padding: 8px 10px; }
+.idees.replie .entete-idees, .idees.replie .idee:not(.ouverte) { display: none; }
+.idees.replie .idee.ouverte { margin-top: 0; }
+.mot-idee small { align-self: center; margin-left: 6px; }
+@media (max-width: 640px) {
+  .barre { max-width: calc(100vw - 12px); }
+  .barre .btn:not(.principal) { min-width: 0; padding: 0.4em 0.35em; }
+  .etiquette-btn { font-size: 0.6rem; }
+  .barre .btn.principal { min-width: 5.2em; padding: 0.6em 0.8em; }
+  .barre .btn svg { width: 1.05em; height: 1.05em; }
+}

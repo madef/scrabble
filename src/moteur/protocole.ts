@@ -1,6 +1,7 @@
 // Messages échangés entre la page (client.ts) et le Web Worker (travailleur.ts).
 import type { Coup, Partie, Pose, Verification } from './types';
 import type { Ajustements } from './lexique';
+import type { Idee } from './indices';
 
 export type Requete =
   | { id: number; type: 'init'; url?: string; urlCourants?: string; urlFaciles?: string }
@@ -10,7 +11,8 @@ export type Requete =
   | { id: number; type: 'meilleurs'; partie: Partie; n: number }
   | { id: number; type: 'contient'; mot: string }
   | { id: number; type: 'ajustements'; ajustements: Ajustements }
-  | { id: number; type: 'statut'; mot: string };
+  | { id: number; type: 'statut'; mot: string }
+  | { id: number; type: 'idees'; partie: Partie };
 
 export interface Resultats {
   init: { nombreMots: number };
@@ -19,6 +21,7 @@ export interface Resultats {
   meilleurs: Extract<Coup, { type: 'pose' }>[];
   contient: boolean;
   ajustements: true;
+  idees: Idee[];
   statut: { dictionnaire: boolean; courant: boolean; facile: boolean; ajoute: boolean; retire: boolean; accepte: boolean };
 }
 

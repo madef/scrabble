@@ -442,6 +442,7 @@ export class Vue3D {
   /** Tuiles déjà jouées. dernieres = cases du dernier coup (mises en évidence). */
   private volantes: THREE.Mesh[] = [];
   afficherGrille(grille: Grille, dernieres: Array<[number, number]> = []) {
+    this.montrerFantomes(null);
     for (const t of this.volantes) this.scene.remove(t);
     this.volantes = [];
     this.posees.clear();
@@ -842,6 +843,52 @@ export class Vue3D {
     p.project(this.camera);
     const r = this.rendu.domElement.getBoundingClientRect();
     return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+  }
+
+  // ------------------------------------------------------------------ aide du mode débutant
+  private fantomes = new THREE.Group();
+  /** Montre un coup en transparence sur le plateau (null = effacer). */
+  montrerFantomes(poses: Pose[] | null) {
+    if (!this.fantomes.parent) this.scene.add(this.fantomes);
+    this.fantomes.clear();
+    if (!poses) return;
+    poses.forEach((p, i) => {
+      const m = this.materiauTuile(p.lettre, p.joker).clone();
+      m.transparent = true;
+      m.opacity = 0;
+      m.depthWrite = false;
+      const t = new THREE.Mesh(this.geoTuile, m);
+      t.position.copy(this.centreCase(p.ligne, p.colonne)).setY(SURFACE + 0.02);
+      this.fantomes.add(t);
+      let temps = -i * 0.08;
+      this.animations.push((dt) => {
+        if (t.parent !== this.fantomes) return false;
+        temps += dt;
+        if (temps < 0) return true;
+        m.opacity = 0.42 + Math.sin(temps * 3.2) * 0.14; // respire doucement
+        t.position.y = SURFACE + 0.02 + Math.max(0, 0.25 - temps) * 2;
+        return true;
+      });
+    });
+  }
+
+  /** Pose les tuiles du chevalet aux places d'un coup proposé (les poses en cours reviennent d'abord au chevalet). */
+  poserCoup(poses: Pose[]) {
+    this.montrerFantomes(null);
+    for (const t of this.tuilesJoueur) if (!('chevalet' in t.ou)) this.versChevalet(t, this.premierEmplacementLibre());
+    const libres = new Set(this.tuilesJoueur);
+    for (const p of poses) {
+      const voulue = p.joker ? '?' : p.lettre;
+      const t = [...libres].find((x) => x.lettre === voulue);
+      if (!t) continue;
+      libres.delete(t);
+      this.versCase(t, p.ligne, p.colonne);
+      if (p.joker) {
+        t.affichee = p.lettre;
+        t.objet.material = this.materiauTuile(p.lettre, true);
+      }
+    }
+    this.signaler();
   }
 
   /** Capture (pour les maquettes et les tests) */

@@ -60,6 +60,8 @@ export interface Partie {
   historique: Tour[];
   passesConsecutives: number;
   terminee: boolean;
+  /** aides demandées (mode débutant) : au tour n, idée montrée ou seulement l'indice lu */
+  aides?: Array<{ tour: number; genre: string; montree: boolean }>;
   /** ajustements de fin de partie (lettres restantes), par joueur */
   ajustementsFin?: number[];
 }

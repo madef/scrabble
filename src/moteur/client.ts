@@ -94,6 +94,12 @@ export async function statut(mot: string) {
   return envoyer<'statut'>({ type: 'statut', mot });
 }
 
+/** Idées pour le joueur au trait (mode débutant). */
+export async function idees(partie: Partie) {
+  await pret();
+  return envoyer<'idees'>({ type: 'idees', partie });
+}
+
 /** Arrête le worker (les promesses en cours sont rejetées). */
 export function arreter(): void {
   travailleur?.terminate();
