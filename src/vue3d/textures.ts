@@ -232,3 +232,23 @@ export function textureNappe() {
   t.repeat.set(10, 10);
   return t;
 }
+
+/** Flamme de bougie : goutte lumineuse, cœur blanc, bords orangés (affichée en mode additif). */
+export function textureFlamme() {
+  const [c, ctx] = toile(64, 128);
+  const g = ctx.createRadialGradient(32, 84, 2, 32, 74, 46);
+  g.addColorStop(0, 'rgba(255,255,240,1)');
+  g.addColorStop(0.18, 'rgba(255,225,150,0.95)');
+  g.addColorStop(0.45, 'rgba(255,150,50,0.45)');
+  g.addColorStop(1, 'rgba(255,90,10,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  // forme de goutte : pointue en haut
+  ctx.moveTo(32, 6);
+  ctx.bezierCurveTo(52, 50, 58, 92, 32, 120);
+  ctx.bezierCurveTo(6, 92, 12, 50, 32, 6);
+  ctx.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}

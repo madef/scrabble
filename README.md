@@ -31,8 +31,12 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 ## Textures
 
 `public/textures/` : textures Poly Haven (CC0) — `noyer-*` (wood_table_001, plateau et chevalet),
-`table-*` (oak_veneer_01), `erable-*` (white_maple_veneer, tuiles), `lin-*` (rough_linen, cases),
-`salon.hdr` (anniversary_lounge 1k, éclairage).
+`table-*` (dark_wood), `erable-*` (white_maple_veneer, tuiles), `lin-*` (rough_linen, cases),
+`salle.jpg` / `salle-lumiere.hdr` : grande salle de château rendue dans Blender (`blender/salle.py`, panorama
+équirectangulaire : fond flou et éclairage). Table : dark_wood. Objets sur la table (`public/modeles/decor.glb`,
+`blender/decor.py`) : brass_candleholders, book_encyclopedia_set_01, brass_goblets, wooden_candlestick (Poly Haven, CC0).
+Pour refaire la salle : `~/bin/blender -b -P blender/salle.py -- <dossier polyhaven> salle.hdr 2048 128`, puis
+ffmpeg vers `salle.jpg` et `salle-lumiere.hdr` (512 px).
 
 ## Dictionnaire
 
