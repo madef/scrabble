@@ -32,7 +32,8 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 
 `public/textures/` : textures Poly Haven (CC0) — `noyer-*` (wood_table_001, plateau et chevalet),
 `lin-*` (rough_linen, cases). Table : feutrine bordeaux dessinée par le jeu (textureFeutre). Bougies : `src/vue3d/bougie.ts`.
-`salle.jpg` / `salle-lumiere.hdr` : warm_restaurant_night (Poly Haven, CC0), fond très flou et éclairage.
+`salle-lumiere.hdr` : warm_restaurant_night (Poly Haven, CC0), éclairage et reflets seulement (fond noir, pas de décor).
+Boule de cristal : `src/vue3d/orbe.ts`.
 
 ## Dictionnaire
 
@@ -48,8 +49,3 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
   `serveur/courriel.env` (hors Git, modèle `serveur/courriel.exemple.env`). Sans courriel (dev) : lien fabriqué à la
   main avec `docker exec lettre-dev-api node lien.mjs`. Supprimer `/donnees/acces.json` révoque toutes les sessions.
 
-## Décor
-
-`public/textures/taverne.jpg` : taverne de sorciers originale (personnages et salle à nous), rendue dans Blender en
-bande cylindrique avec profondeur de champ (`blender/sorciers.py`, ~12 min en 3000 px / 48 échantillons), puis floutée :
-`ffmpeg -i sorciers.png -vf "gblur=sigma=3.5" taverne.jpg`. Affichée sur une toile courbe autour de la table.

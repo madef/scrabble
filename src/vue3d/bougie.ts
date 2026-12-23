@@ -66,13 +66,53 @@ const textures = (() => {
   };
 })();
 
+/** Flamme dessinée par shader : forme de goutte qui ondule, cœur blanc, corps orangé, base bleue, zone sombre à la mèche. */
+function materiauFlamme(phase: number) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uT: { value: 0 }, uPhase: { value: phase }, uV: { value: 1 }, uPenche: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      uniform float uT, uPhase, uV, uPenche;
+      float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float bruit(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y);
+      }
+      void main() {
+        float y = vUv.y / (0.72 + 0.28 * uV);           // la flamme s'allonge et se tasse
+        float x = vUv.x - 0.5;
+        // ondulation qui monte le long de la flamme, de plus en plus ample vers la pointe
+        float n = bruit(vec2(y * 3.0 - uT * 2.6, uPhase)) - 0.5;
+        float n2 = bruit(vec2(y * 7.0 - uT * 5.0, uPhase + 9.0)) - 0.5;
+        x += (n * 0.22 + n2 * 0.07 + uPenche) * y * y;
+        float w = 0.21 * sin(3.14159 * pow(clamp(y, 0.0, 1.0), 0.58));  // goutte : ventre en bas, pointe en haut
+        float d = abs(x) / max(w, 0.0001);
+        float a = smoothstep(1.0, 0.25, d) * step(y, 1.0);
+        vec3 orange = vec3(1.0, 0.42, 0.06), jaune = vec3(1.0, 0.82, 0.35), blanc = vec3(1.0, 0.97, 0.88);
+        vec3 c = mix(orange, jaune, smoothstep(0.95, 0.3, d));
+        c = mix(c, blanc, smoothstep(0.55, 0.0, d) * smoothstep(0.85, 0.2, y));
+        c = mix(c, vec3(1.0, 0.3, 0.03), smoothstep(0.6, 1.0, y) * 0.6);   // pointe plus rouge
+        float base = smoothstep(0.16, 0.0, y);
+        c = mix(c, vec3(0.15, 0.35, 1.0), base * 0.85);                     // base bleue
+        a *= mix(1.0, 0.45, smoothstep(0.3, 0.0, y) * smoothstep(0.6, 0.0, d)); // zone sombre autour de la mèche
+        a *= smoothstep(1.0, 0.75, y);
+        gl_FragColor = vec4(c * a * 1.6, a);
+      }`,
+  });
+}
+
 export class Bougie {
   readonly groupe = new THREE.Group();
   readonly lumiere: THREE.PointLight;
   private flamme = new THREE.Group();
-  private corps: THREE.Sprite;
-  private coeur: THREE.Sprite;
-  private base: THREE.Sprite;
+  private plan: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private halo: THREE.Sprite;
   private cire: THREE.MeshPhysicalMaterial;
   private phase = Math.random() * 100;
@@ -134,15 +174,23 @@ export class Bougie {
     cire.receiveShadow = true;
     this.groupe.add(cire);
 
+    // flaque de cire fondue, brillante, au fond du creux
+    const flaque = new THREE.Mesh(
+      new THREE.CircleGeometry(r * 0.78, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshPhysicalMaterial({ color: '#f6e2b8', roughness: 0.08, clearcoat: 1, emissive: '#ff9a3c', emissiveIntensity: 0.55 }),
+    );
+    flaque.position.y = y0 + h - 0.1;
+    this.groupe.add(flaque);
+
     // coulures de cire le long du bord
     const geoGoutte = new THREE.CapsuleGeometry(0.045, 1, 4, 10);
     for (let i = 0; i < 4; i++) {
       const a = this.phase * 1.7 + i * 1.9;
       const longueur = 0.25 + ((i * 37 + this.phase * 13) % 10) / 10 * Math.min(0.9, h * 0.2);
       const g = new THREE.Mesh(geoGoutte, this.cire);
-      g.scale.set(1.3, longueur, 0.7);
-      g.position.set(Math.cos(a) * r * 0.99, y0 + h - 0.05 - longueur / 2, Math.sin(a) * r * 0.99);
-      g.rotation.y = -a; // aplatie contre la cire
+      g.scale.set(1, longueur, 1);
+      // à moitié noyée dans la cire : une goutte ronde qui descend le long du bord
+      g.position.set(Math.cos(a) * r * 0.985, y0 + h - 0.12 - longueur / 2, Math.sin(a) * r * 0.985);
       g.castShadow = true;
       this.groupe.add(g);
     }
@@ -160,15 +208,13 @@ export class Bougie {
     const sprite = (map: THREE.Texture, couleur: string, opacite = 1) =>
       new THREE.Sprite(new THREE.SpriteMaterial({ map, color: couleur, transparent: true, opacity: opacite, depthWrite: false, blending: THREE.AdditiveBlending }));
     this.hauteurFlamme = y0 + h + 0.55;
-    this.base = sprite(tx.base, '#ffffff', 0.7);
-    this.corps = sprite(tx.corps, '#ffffff');
-    this.coeur = sprite(tx.coeur, '#ffffff');
     this.halo = sprite(tx.halo, '#ffffff', 0.9);
-    this.base.scale.set(0.3, 0.3, 1);
-    this.base.position.y = -0.38;
     this.halo.scale.set(6, 6, 1);
-    this.halo.position.y = -0.1;
-    this.flamme.add(this.halo, this.corps, this.coeur, this.base);
+    this.halo.position.y = 0.2;
+    this.plan = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.3).translate(0, 1.15, 0), materiauFlamme(this.phase));
+    this.plan.position.y = -0.5;
+    this.plan.renderOrder = 2;
+    this.flamme.add(this.halo, this.plan);
     this.flamme.position.y = this.hauteurFlamme;
     this.groupe.add(this.flamme);
 
@@ -178,21 +224,21 @@ export class Bougie {
     this.groupe.position.set(x, y, z);
   }
 
-  animer(temps: number) {
+  animer(temps: number, camera?: THREE.Camera) {
     const t = temps * 7 + this.phase;
     // vacillement : plusieurs sinus de fréquences sans rapport simple, et de rares à-coups
     const sursaut = Math.max(0, Math.sin(t * 0.37) - 0.92) * 4;
     const v = 0.84 + 0.08 * Math.sin(t) + 0.05 * Math.sin(t * 2.7 + 1.3) + 0.03 * Math.sin(t * 6.1) - sursaut * 0.25;
     // ondulation : la flamme se penche un peu, comme dans un léger courant d'air
     const penche = 0.06 * Math.sin(t * 0.9) + 0.03 * Math.sin(t * 2.3 + 0.7) + sursaut * 0.08;
-    this.corps.scale.set(0.42 + 0.05 * v, 1.25 * v + 0.15, 1);
-    this.corps.position.set(penche * 0.6, 0.0, 0);
-    this.coeur.scale.set(0.2, 0.55 * v, 1);
-    this.coeur.position.set(penche * 0.3, -0.18, 0);
-    this.corps.material.rotation = -penche * 0.8;
-    this.coeur.material.rotation = -penche * 0.5;
+    const u = this.plan.material.uniforms;
+    u.uT.value = temps;
+    u.uV.value = v;
+    u.uPenche.value = penche * 1.5;
+    if (camera) this.plan.quaternion.copy(camera.quaternion); // toujours face à l'œil
     this.halo.material.opacity = 0.55 + 0.35 * v;
     this.lumiere.intensity = this.puissance * v;
+    this.lumiere.visible = this.puissance > 0;
     this.lumiere.position.x = penche * 0.5;
     this.cire.emissiveIntensity = 0.3 + 0.25 * v; // seul le haut de la cire s'illumine
   }

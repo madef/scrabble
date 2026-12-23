@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { Bougie } from './bougie';
+import { Orbe } from './orbe';
 import type { Regles } from '../moteur/regles';
 import { valeurLettre } from '../moteur/regles';
 import type { Grille, Pose } from '../moteur/types';
@@ -67,7 +68,7 @@ export class Vue3D {
 
   constructor(private conteneur: HTMLElement, private ev: EvenementsVue) {
     this.rendu = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, this.leger ? 1.75 : 2));
+    this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, this.leger ? 1.5 : 2));
     this.rendu.toneMapping = THREE.AgXToneMapping;
     this.rendu.toneMappingExposure = 1.05;
     this.rendu.shadowMap.enabled = true;
@@ -93,20 +94,20 @@ export class Vue3D {
     this.controles.maxAzimuthAngle = 0.6;
 
     this.scene.background = new THREE.Color('#2a2420');
-    this.scene.environmentIntensity = 0.85;
+    this.scene.environmentIntensity = 0.6;
 
     // lumière principale : une fenêtre haute sur la gauche, ombres douces
     // lumière froide et douce du vitrail, derrière le plateau ; les bougies apportent le chaud
     const soleil = new THREE.DirectionalLight('#fff0dc', 2.0);
     soleil.position.set(-6, 22, -16);
     soleil.castShadow = true;
-    soleil.shadow.mapSize.set(2048, 2048);
+    soleil.shadow.mapSize.set(this.leger ? 1024 : 2048, this.leger ? 1024 : 2048);
     soleil.shadow.camera.left = soleil.shadow.camera.bottom = -15;
     soleil.shadow.camera.right = soleil.shadow.camera.top = 15;
     soleil.shadow.camera.near = 5;
     soleil.shadow.camera.far = 60;
     soleil.shadow.radius = 5;
-    soleil.shadow.blurSamples = 16;
+    soleil.shadow.blurSamples = this.leger ? 8 : 16;
     soleil.shadow.bias = -0.0006;
     this.scene.add(soleil);
 
@@ -149,7 +150,7 @@ export class Vue3D {
     };
     const [hdr, fond, nC, nN, nR, lN, lR] = await Promise.all([
       new HDRLoader().loadAsync(fichier('textures/salle-lumiere.hdr')),
-      tl.loadAsync(fichier('textures/salle.jpg')),
+      Promise.resolve(null),
       charge('noyer-couleur', true), charge('noyer-normale'), charge('noyer-rugosite'),
       charge('lin-normale'), charge('lin-rugosite'),
     ]);
@@ -159,13 +160,9 @@ export class Vue3D {
     // grande salle du château (rendue dans Blender) : la cheminée et la table d'honneur derrière le plateau
     const ROTATION = Math.PI / 2;
     this.scene.environmentRotation.y = ROTATION;
-    // en fond, la même salle en plus fin, floue comme sur une photo : on devine le monde autour de la table
-    fond.colorSpace = THREE.SRGBColorSpace;
-    fond.mapping = THREE.EquirectangularReflectionMapping;
-    this.scene.background = fond;
-    this.scene.backgroundBlurriness = 0.32; // une pièce chaude, réduite à des lueurs floues
-    this.scene.backgroundIntensity = 0.75;
-    this.scene.backgroundRotation.y = ROTATION;
+    // pas de décor : la pièce est dans le noir, seules la table et les bougies comptent
+    this.scene.background = new THREE.Color('#070506');
+    void fond;
 
     this.matBois = new THREE.MeshPhysicalMaterial({
       map: nC,
@@ -205,42 +202,29 @@ export class Vue3D {
   // ------------------------------------------------------------------ décor : objets et bougies
   private bougies: Bougie[] = [];
   private async chargerDecor() {
-    // la taverne des sorciers (rendue dans Blender, blender/sorciers.py) : une grande toile courbe autour de la table,
-    // floue comme l'arrière-plan d'une photo
-    try {
-      const toile = await new THREE.TextureLoader().loadAsync(fichier('textures/taverne.jpg'));
-      toile.colorSpace = THREE.SRGBColorSpace;
-      toile.wrapS = THREE.RepeatWrapping;
-      toile.repeat.x = -1; // vue de l'intérieur du cylindre : on retourne l'image pour la voir à l'endroit
-      const R = 75;
-      const ouverture = THREE.MathUtils.degToRad(210);
-      const bas = -0.5 * R;
-      const haut = 0.75 * R;
-      const decor = new THREE.Mesh(
-        new THREE.CylinderGeometry(R, R, haut - bas, 96, 1, true, Math.PI - ouverture / 2, ouverture),
-        new THREE.MeshBasicMaterial({ map: toile, side: THREE.BackSide, toneMapped: false, color: '#c9c2bb' }),
-      );
-      // l'horizon de l'image à hauteur d'yeux d'un joueur assis
-      decor.position.set(0, 9 + (haut + bas) / 2, 6);
-      this.scene.add(decor);
-    } catch {
-      /* décor facultatif */
-    }
     // bougies posées sur la table, autour du plateau : ce sont elles qui éclairent la partie
-    for (const [x, z, h, p] of [
-      [-13.5, -14.5, 6, 150],
-      [14.5, -15.5, 4.2, 140],
-      [-17.5, 6.5, 3.2, 110],
+    // deux groupes de bougies de tailles différentes ; une seule lumière par groupe (plus léger)
+    for (const [x, z, h, r, p] of [
+      [-13.5, -14.5, 6.5, 0.5, 190],
+      [-15.2, -13.2, 4.0, 0.62, 0],
+      [-12.4, -12.6, 2.4, 0.7, 0],
+      [14.5, -15.0, 5.2, 0.5, 170],
+      [16.0, -13.4, 3.0, 0.66, 0],
+      [-17.5, 6.5, 3.4, 0.6, 120],
     ] as const) {
-      const b = new Bougie(x, -0.62, z, h, 0.5, p);
+      const b = new Bougie(x, -0.62, z, h, r, p);
       this.scene.add(b.groupe);
       this.bougies.push(b);
     }
+    this.orbe = new Orbe(17.5, -0.62, 5.5);
+    this.scene.add(this.orbe.groupe);
   }
+  private orbe: Orbe | null = null;
   private tempsFlammes = 0;
   private animerFlammes(dt: number) {
     this.tempsFlammes += dt;
-    for (const b of this.bougies) b.animer(this.tempsFlammes);
+    for (const b of this.bougies) b.animer(this.tempsFlammes, this.camera);
+    this.orbe?.animer(this.tempsFlammes);
   }
   private linNormale!: THREE.Texture;
   private geoOmbre = new THREE.PlaneGeometry(1.25, 1.25).rotateX(-Math.PI / 2);
@@ -935,10 +919,10 @@ export class Vue3D {
     const cible = this.vueDeDessus ? new THREE.Vector3(0, 0, 0.2) : new THREE.Vector3(0, 0, -0.3 + 0.8 * this.ech);
     const pos = new THREE.Vector3(0, Math.cos(polaire) * d, Math.sin(polaire) * d).add(cible);
     if (!this.introFaite) {
-      // ouverture : plan large à hauteur des curieux, la salle bien visible, puis on descend vers le plateau
+      // ouverture : on part des bougies, au ras de la table, puis on monte vers le plateau
       this.introFaite = true;
-      this.camera.position.set(-18, 9, d * 1.15);
-      this.controles.target.set(0, 6, -10);
+      this.camera.position.set(-20, 7, d * 0.95);
+      this.controles.target.set(0, 2, -6);
       this.finIntro = performance.now() + 3200;
       this.animerCamera(pos, cible, 3.2);
       return;
