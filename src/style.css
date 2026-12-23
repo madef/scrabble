@@ -336,3 +336,6 @@ a.btn { text-decoration: none; color: inherit; }
 .bulle-plateau::after { left: var(--fleche, 50%); }
 .bulle-plateau.dessous { transform: translate(-50%, 0); }
 .bulle-plateau.dessous::after { bottom: auto; top: -7px; border: 7px solid transparent; border-top: 0; border-bottom-color: #fbf4e4; }
+/* tuile qui suit le doigt : de la taille d'une case du plateau */
+.tuile-volante { width: var(--cote, 28px) !important; transform: translate(-50%, -50%) !important; font-size: calc(var(--cote, 28px) * 0.62) !important; border-radius: 4px; opacity: 0.92; }
+.tuile-volante small { display: none; }

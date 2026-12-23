@@ -193,7 +193,7 @@ async function ouvrirPartie(depart: Partie) {
   });
   await Promise.all([vue.charger(), document.fonts.ready, demarrerMoteur()]);
   vue.construirePlateau(partie.regles);
-  if (params.has('maquette')) Object.assign(window, { vue, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
+  if (params.has('maquette')) Object.assign(window, { vue, partieTest: () => partie, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
   const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
   function majMarges() {
     if (!vue) return;
@@ -218,7 +218,15 @@ async function ouvrirPartie(depart: Partie) {
 
   function dessiner(chevaletAussi: boolean, ordreGarde?: string[]) {
     const v = vue!;
-    v.afficherGrille(partie.grille, dernieresCases());
+    const posees = dernieresCases();
+    const dernierTour = partie.historique[partie.historique.length - 1];
+    // les autres lettres des mots formés par le dernier coup (déjà sur le plateau avant lui)
+    const duMot: Array<[number, number]> = [];
+    if (dernierTour?.coup.type === 'pose') {
+      for (const m of dernierTour.coup.mots.slice(0, 1))
+        for (const [a, b] of m.cases) if (!posees.some(([x, y]) => x === a && y === b)) duMot.push([a, b]);
+    }
+    v.afficherGrille(partie.grille, posees, duMot);
     if (chevaletAussi) {
       let lettres = partie.joueurs[humain].chevalet.slice();
       if (ordreGarde) {
@@ -387,17 +395,23 @@ async function ouvrirPartie(depart: Partie) {
     e.preventDefault();
     const depart = { x: e.clientX, y: e.clientY };
     let fantome: HTMLElement | null = null;
+    // la tuile qui suit le doigt a la taille d'une case du plateau et flotte au-dessus du doigt, sur la case visée
+    const a0 = vue!.ecran({ ligne: 0, colonne: 0 });
+    const a1 = vue!.ecran({ ligne: 0, colonne: 1 });
+    const caseEcran = Math.max(14, Math.hypot(a1.x - a0.x, a1.y - a0.y));
+    const decalage = Math.max(56, caseEcran * 2.2);
     const bouge = (m: PointerEvent) => {
       if (!fantome && Math.hypot(m.clientX - depart.x, m.clientY - depart.y) < 6) return;
       if (!fantome) {
         fantome = el.cloneNode(true) as HTMLElement;
         fantome.classList.add('tuile-volante');
+        fantome.style.setProperty('--cote', `${caseEcran}px`);
         document.body.append(fantome);
         el.style.opacity = '0.3';
       }
       fantome.style.left = `${m.clientX}px`;
-      fantome.style.top = `${m.clientY - 34}px`; // au-dessus du doigt, pour voir la case visée
-      vue!.survolEcran(m.clientX, m.clientY - 34);
+      fantome.style.top = `${m.clientY - decalage}px`;
+      vue!.survolEcran(m.clientX, m.clientY - decalage);
     };
     const fin = (u: PointerEvent) => {
       window.removeEventListener('pointermove', bouge);
@@ -406,7 +420,7 @@ async function ouvrirPartie(depart: Partie) {
       if (fantome) {
         fantome.remove();
         el.style.opacity = '';
-        if (!vue!.poserDepuisEcran(index, u.clientX, u.clientY - 34)) vue!.survolEcran(null);
+        if (!vue!.poserDepuisEcran(index, u.clientX, u.clientY - decalage)) vue!.survolEcran(null);
       } else {
         // simple appui : sélection, puis appui sur une case du plateau
         vue!.selectionnerIndex(vue!.indexSelectionne === index ? null : index);
@@ -419,41 +433,37 @@ async function ouvrirPartie(depart: Partie) {
   }
   const v_verrouillee = () => !vue || vue.verrouille || partie.tour !== humain;
 
-  // ------------------------------------------------------------ appui long sur une lettre jouée
-  /** Mots (2 lettres ou plus) qui passent par une case, à l'horizontale et à la verticale. */
-  function motsEn(l: number, c: number) {
-    const g = partie.grille;
-    const n = g.length;
-    const res: string[] = [];
-    for (const [dl, dc] of [[0, 1], [1, 0]]) {
-      let a = l, b = c;
-      while (a - dl >= 0 && b - dc >= 0 && g[a - dl][b - dc]) { a -= dl; b -= dc; }
-      let mot = '';
-      while (a < n && b < n && g[a][b]) { mot += g[a][b]!.lettre; a += dl; b += dc; }
-      if (mot.length >= 2) res.push(mot);
-    }
-    return res;
-  }
-
+  // ------------------------------------------------------------ appui sur une lettre jouée
   function menuTuile(l: number, c: number) {
-    const mots = motsEn(l, c);
-    let qui = '';
-    for (const t of partie.historique) {
-      if (t.coup.type === 'pose' && t.coup.poses.some((p) => p.ligne === l && p.colonne === c)) {
-        qui = partie.joueurs[t.joueur].ordinateur ? 'Lettre posée par l’ordinateur' : 'Lettre posée par toi';
-      }
-    }
-    const f = fenetre(h('div', {},
-      h('h2', {}, mots.length > 1 ? 'Les mots de cette lettre' : 'Le mot de cette lettre'),
-      qui ? h('p', {}, qui) : '',
-      ...mots.map((m) =>
-        h('div', { class: 'ligne-mot' },
-          h('b', {}, m),
-          h('a', { href: definition(m), target: '_blank', rel: 'noopener', class: 'lien' }, 'définition'),
-          h('button', { class: 'btn petit refuser', onclick: () => { f.fermer(); void refuserMot(m); } }, 'Refuser ce mot'),
+    const dans = (coup: Extract<Coup, { type: 'pose' }>) => coup.mots.some((m) => m.cases.some(([a, b]) => a === l && b === c));
+    const dernier = partie.historique[partie.historique.length - 1];
+    // le mot que l'ordinateur vient de jouer : on peut le refuser
+    if (dernier?.joueur === ordi && dernier.coup.type === 'pose' && partie.tour === humain && !partie.terminee && dans(dernier.coup)) {
+      const coup = dernier.coup;
+      const f = fenetre(h('div', {},
+        h('h2', {}, `${coup.mots[0]?.mot ?? ''} : ${coup.points} points`),
+        h('p', {}, `L’ordinateur a posé ${coup.poses.length} lettre${coup.poses.length > 1 ? 's' : ''}${coup.mots.length > 1 ? ` et formé aussi ${coup.mots.slice(1).map((m) => m.mot).join(', ')}` : ''}.`),
+        ...coup.mots.map((m) =>
+          h('div', { class: 'ligne-mot' },
+            h('b', {}, m.mot),
+            h('a', { href: definition(m.mot), target: '_blank', rel: 'noopener', class: 'lien' }, 'définition'),
+            h('button', { class: 'btn petit refuser', onclick: () => { f.fermer(); void refuserMot(m.mot); } }, 'Refuser ce mot'),
+          ),
         ),
-      ),
-      h('div', { class: 'ligne-boutons', style: { marginTop: '12px' } }, h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer')),
+        h('p', { class: 'note', style: { marginTop: '10px' } }, 'Un mot refusé est retiré du dictionnaire pour tout le monde : l’ordinateur reprend ses lettres et rejoue.'),
+        h('div', { class: 'ligne-boutons' }, h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer')),
+      ));
+      return;
+    }
+    // ailleurs : seulement ce que le coup a rapporté, sans rien pouvoir changer
+    let coup: Extract<Coup, { type: 'pose' }> | null = null;
+    for (const t of partie.historique) if (t.coup.type === 'pose' && t.coup.poses.some((p) => p.ligne === l && p.colonne === c)) coup = t.coup;
+    if (!coup) return;
+    const f = fenetre(h('div', {},
+      h('h2', {}, `${coup.mots[0]?.mot ?? ''} : ${coup.points} points`),
+      coup.mots.length > 1 ? h('p', {}, `Avec ${coup.mots.slice(1).map((m) => `${m.mot} (${m.points})`).join(', ')}.`) : '',
+      h('p', {}, ...coup.mots.map((m) => h('a', { href: definition(m.mot), target: '_blank', rel: 'noopener', class: 'lien' }, `définition de ${m.mot}`))),
+      h('div', { class: 'ligne-boutons' }, h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer')),
     ));
   }
 

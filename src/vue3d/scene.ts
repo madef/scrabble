@@ -30,7 +30,7 @@ export interface EvenementsVue {
   posesChangees(poses: Pose[]): void;
   /** une tuile joker vient d'être posée : demander la lettre (null = annuler) */
   demanderJoker(): Promise<string | null>;
-  /** appui long sur une lettre déjà jouée */
+  /** appui sur une lettre déjà jouée */
   appuiLong?(ligne: number, colonne: number): void;
   /** la caméra a bougé (pour replacer ce qui est dessiné par-dessus le plateau) */
   cameraBougee?(): void;
@@ -488,7 +488,7 @@ export class Vue3D {
 
   /** Tuiles déjà jouées. dernieres = cases du dernier coup (mises en évidence). */
   private volantes: THREE.Mesh[] = [];
-  afficherGrille(grille: Grille, dernieres: Array<[number, number]> = []) {
+  afficherGrille(grille: Grille, dernieres: Array<[number, number]> = [], duMot: Array<[number, number]> = []) {
     this.montrerFantomes(null);
     for (const t of this.volantes) this.scene.remove(t);
     this.volantes = [];
@@ -519,16 +519,20 @@ export class Vue3D {
         this.posees.add(t);
       }),
     );
-    for (const [l, c] of dernieres) {
+    const cadre = (l: number, c: number, epaisseur: number, couleur: string, opacite: number) => {
       const marque = new THREE.Mesh(
-        new THREE.RingGeometry(0.5, 0.54, 4, 1, Math.PI / 4),
-        new THREE.MeshBasicMaterial({ color: '#ffcf5a', transparent: true, opacity: 0.9 }),
+        new THREE.RingGeometry(0.5 - epaisseur, 0.5 + epaisseur * 0.4, 4, 1, Math.PI / 4),
+        new THREE.MeshBasicMaterial({ color: couleur, transparent: true, opacity: opacite, depthWrite: false }),
       );
       marque.rotation.x = -Math.PI / 2;
-      marque.scale.setScalar(Math.SQRT2 * 0.96);
-      marque.position.copy(this.centreCase(l, c)).setY(0.003); // posé sur les arêtes, autour de la case
+      marque.scale.setScalar(Math.SQRT2 * 0.98);
+      marque.position.copy(this.centreCase(l, c)).setY(SURFACE + 0.235); // posé sur la tuile, autour de sa face
       this.dernierCoup.add(marque);
-    }
+    };
+    // lettres qui étaient déjà là et font partie du mot : contour fin et pâle
+    for (const [l, c] of duMot) cadre(l, c, 0.05, '#ffd98a', 0.9);
+    // lettres posées à ce coup : contour épais et doré
+    for (const [l, c] of dernieres) cadre(l, c, 0.13, '#ff9a1a', 1);
   }
 
   /** Lettres du joueur humain sur son chevalet (toutes les poses provisoires sont annulées). */
@@ -707,30 +711,23 @@ export class Vue3D {
       this.glisse = { t, decalage: t.objet.position.clone().sub(p).setY(0), depart: { x: e.clientX, y: e.clientY }, bouge: false };
       return;
     }
-    // appui long sur une lettre déjà jouée (la rotation reste possible si le doigt bouge)
+    // simple appui sur une lettre déjà jouée (si le doigt glisse, c'est une rotation : on ne fait rien)
     const jouee = this.rayon.intersectObjects(this.posees.children.filter((o) => o.userData.case), false)[0];
     if (jouee && this.ev.appuiLong) {
       const [l, c] = jouee.object.userData.case as [number, number];
-      const depart = { x: e.clientX, y: e.clientY };
+      const depart = { x: e.clientX, y: e.clientY, t: performance.now() };
+      const el = this.rendu.domElement;
+      const fin = (u: PointerEvent) => {
+        el.removeEventListener('pointerup', fin);
+        el.removeEventListener('pointercancel', annuler);
+        if (Math.hypot(u.clientX - depart.x, u.clientY - depart.y) < 8 && performance.now() - depart.t < 600) this.ev.appuiLong?.(l, c);
+      };
       const annuler = () => {
-        clearTimeout(minuterie);
-        this.rendu.domElement.removeEventListener('pointermove', bouge);
-        this.rendu.domElement.removeEventListener('pointerup', annuler);
-        this.rendu.domElement.removeEventListener('pointercancel', annuler);
+        el.removeEventListener('pointerup', fin);
+        el.removeEventListener('pointercancel', annuler);
       };
-      const bouge = (m: PointerEvent) => {
-        if (Math.hypot(m.clientX - depart.x, m.clientY - depart.y) > 8) annuler();
-      };
-      const minuterie = setTimeout(() => {
-        annuler();
-        this.controles.enabled = false; // stoppe la rotation commencée
-        this.controles.enabled = true;
-        navigator.vibrate?.(30);
-        this.ev.appuiLong?.(l, c);
-      }, 550);
-      this.rendu.domElement.addEventListener('pointermove', bouge);
-      this.rendu.domElement.addEventListener('pointerup', annuler);
-      this.rendu.domElement.addEventListener('pointercancel', annuler);
+      el.addEventListener('pointerup', fin);
+      el.addEventListener('pointercancel', annuler);
     }
     // appui sur une case alors qu'une tuile est sélectionnée : on la pose
     if (this.selection) {
