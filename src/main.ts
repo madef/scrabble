@@ -195,8 +195,8 @@ async function ouvrirPartie(depart: Partie) {
   });
   await Promise.all([vue.charger(), document.fonts.ready, demarrerMoteur()]);
   vue.construirePlateau(partie.regles);
-  // la vue de dessus est la vue pour jouer : c'est celle qu'on ouvre, sauf si le joueur a choisi la 3D
-  vue.basculerVue(localStorage.getItem('lettre.vue') !== '3d');
+  // la 3D est la vue d'ouverture ; si le joueur est passé en vue de dessus, il y reste d'une partie à l'autre
+  vue.basculerVue(localStorage.getItem('lettre.vue') === 'dessus');
   if (params.has('maquette')) Object.assign(window, { vue, partieTest: () => partie, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
   const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
   function majMarges() {
