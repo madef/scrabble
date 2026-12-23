@@ -92,11 +92,12 @@ export class Vue3D {
     this.controles.maxAzimuthAngle = 0.6;
 
     this.scene.background = new THREE.Color('#2a2420');
-    this.scene.environmentIntensity = 0.9;
+    this.scene.environmentIntensity = 1.4;
 
     // lumière principale : une fenêtre haute sur la gauche, ombres douces
-    const soleil = new THREE.DirectionalLight('#ffd9a8', 2.4);
-    soleil.position.set(-12, 20, -4);
+    // lumière froide et douce du vitrail, derrière le plateau ; les bougies apportent le chaud
+    const soleil = new THREE.DirectionalLight('#d6defa', 1.5);
+    soleil.position.set(-6, 22, -16);
     soleil.castShadow = true;
     soleil.shadow.mapSize.set(2048, 2048);
     soleil.shadow.camera.left = soleil.shadow.camera.bottom = -15;
@@ -156,14 +157,14 @@ export class Vue3D {
     const pmrem = new THREE.PMREMGenerator(this.rendu);
     this.scene.environment = pmrem.fromEquirectangular(hdr).texture;
     // grande salle du château (rendue dans Blender) : la cheminée et la table d'honneur derrière le plateau
-    const ROTATION = -Math.PI / 2;
+    const ROTATION = Math.PI / 2; // côté sombre de la pièce derrière le plateau : seules les bougies éclairent
     this.scene.environmentRotation.y = ROTATION;
     // en fond, la même salle en plus fin, floue comme sur une photo : on devine le monde autour de la table
     fond.colorSpace = THREE.SRGBColorSpace;
     fond.mapping = THREE.EquirectangularReflectionMapping;
     this.scene.background = fond;
-    this.scene.backgroundBlurriness = 0.035;
-    this.scene.backgroundIntensity = 1.7;
+    this.scene.backgroundBlurriness = 0.05;
+    this.scene.backgroundIntensity = 1.2;
     this.scene.backgroundRotation.y = ROTATION;
 
     this.matBois = new THREE.MeshPhysicalMaterial({
@@ -196,21 +197,12 @@ export class Vue3D {
   // ------------------------------------------------------------------ décor : objets et bougies
   private flammes: Array<{ sprite: THREE.Sprite; lumiere: THREE.PointLight; base: number; phase: number }> = [];
   private async chargerDecor() {
-    try {
-      const g = await new GLTFLoader().loadAsync(fichier('modeles/decor.glb'));
-      g.scene.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
-      });
-      this.scene.add(g.scene);
-    } catch {
-      /* le décor est facultatif */
-    }
-    // bougies : sur les bougeoirs (positions mesurées dans Blender) et une de chaque côté du plateau
+    // bougies posées sur la table, autour du plateau : ce sont elles qui éclairent la partie
     const bougies: Array<[number, number, number, number]> = [
       // x, z, hauteur de la base, hauteur de la bougie
-      [-20.0, 4.0, 6.54, 0],
       [-13.5, -14.5, -0.62, 6],
       [14.5, -15.5, -0.62, 4],
+      [-17.5, 6.5, -0.62, 3.2],
     ];
     const cire = new THREE.MeshStandardMaterial({ color: '#efe4cc', roughness: 0.55, emissive: '#3a2408', emissiveIntensity: 0.4 });
     const halo = textureFlamme();
@@ -229,7 +221,7 @@ export class Vue3D {
       const lumiere = new THREE.PointLight('#ffb35c', 0, 45, 1.6);
       lumiere.position.set(x, yf + 0.3, z);
       this.scene.add(lumiere);
-      this.flammes.push({ sprite, lumiere, base: 160, phase: Math.random() * 100 });
+      this.flammes.push({ sprite, lumiere, base: 230, phase: Math.random() * 100 });
     }
   }
   private tempsFlammes = 0;
