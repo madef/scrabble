@@ -47,3 +47,9 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
   part toujours à l'adresse fixée dans `serveur/serveur.mjs` et ouvre une session de 30 jours. Envoi par SMTP :
   `serveur/courriel.env` (hors Git, modèle `serveur/courriel.exemple.env`). Sans courriel (dev) : lien fabriqué à la
   main avec `docker exec lettre-dev-api node lien.mjs`. Supprimer `/donnees/acces.json` révoque toutes les sessions.
+
+## Décor
+
+`public/textures/taverne.jpg` : taverne de sorciers originale (personnages et salle à nous), rendue dans Blender en
+bande cylindrique avec profondeur de champ (`blender/sorciers.py`, ~12 min en 3000 px / 48 échantillons), puis floutée :
+`ffmpeg -i sorciers.png -vf "gblur=sigma=3.5" taverne.jpg`. Affichée sur une toile courbe autour de la table.

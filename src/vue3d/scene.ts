@@ -205,6 +205,27 @@ export class Vue3D {
   // ------------------------------------------------------------------ décor : objets et bougies
   private bougies: Bougie[] = [];
   private async chargerDecor() {
+    // la taverne des sorciers (rendue dans Blender, blender/sorciers.py) : une grande toile courbe autour de la table,
+    // floue comme l'arrière-plan d'une photo
+    try {
+      const toile = await new THREE.TextureLoader().loadAsync(fichier('textures/taverne.jpg'));
+      toile.colorSpace = THREE.SRGBColorSpace;
+      toile.wrapS = THREE.RepeatWrapping;
+      toile.repeat.x = -1; // vue de l'intérieur du cylindre : on retourne l'image pour la voir à l'endroit
+      const R = 75;
+      const ouverture = THREE.MathUtils.degToRad(210);
+      const bas = -0.5 * R;
+      const haut = 0.75 * R;
+      const decor = new THREE.Mesh(
+        new THREE.CylinderGeometry(R, R, haut - bas, 96, 1, true, Math.PI - ouverture / 2, ouverture),
+        new THREE.MeshBasicMaterial({ map: toile, side: THREE.BackSide, toneMapped: false, color: '#c9c2bb' }),
+      );
+      // l'horizon de l'image à hauteur d'yeux d'un joueur assis
+      decor.position.set(0, 9 + (haut + bas) / 2, 6);
+      this.scene.add(decor);
+    } catch {
+      /* décor facultatif */
+    }
     // bougies posées sur la table, autour du plateau : ce sont elles qui éclairent la partie
     for (const [x, z, h, p] of [
       [-13.5, -14.5, 6, 150],
