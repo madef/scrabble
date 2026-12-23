@@ -1,4 +1,5 @@
 // API côté page du moteur : tout passe par un Web Worker (le dictionnaire et le générateur n'encombrent pas la page).
+import { fichier } from '../version';
 import type { Requete, Reponse, Resultats } from './protocole';
 import type { Coup, Partie, Pose, Verification } from './types';
 
@@ -44,7 +45,7 @@ function envoyer<K extends Requete['type']>(requete: SansId<Extract<Requete, { t
  */
 export function init(url?: string): Promise<void> {
   if (!initialisation || url) {
-    const adresse = new URL(url ?? `${import.meta.env.BASE_URL}dico/mots.bin`, location.href).href;
+    const adresse = new URL(url ?? fichier('dico/mots.bin'), location.href).href;
     initialisation = envoyer<'init'>({ type: 'init', url: adresse }).then(() => undefined);
     initialisation.catch(() => (initialisation = null));
   }

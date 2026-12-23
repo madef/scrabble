@@ -1,15 +1,17 @@
 // Scène 3D : plateau, tuiles, chevalet, et manipulation des lettres (souris et doigt).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { fichier } from '../version';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { Regles } from '../moteur/regles';
 import { valeurLettre } from '../moteur/regles';
 import type { Grille, Pose } from '../moteur/types';
-import { definirBoisTuile, textureOmbreContact, texturePlateau, textureTuile, VARIANTES_TUILE } from './textures';
+import { atlasTuiles, textureOmbreContact, texturePlateau, type AtlasTuiles } from './textures';
 
-const BASE = import.meta.env.BASE_URL;
-const SURFACE = 0.0; // hauteur de la surface de jeu
+const CREUX = 0.045; // profondeur des cases (environ un cinquième de la hauteur d'une tuile)
+const SURFACE = -CREUX; // fond des cases, où reposent les tuiles
 
 interface TuileVue {
   objet: THREE.Mesh;
@@ -54,11 +56,13 @@ export class Vue3D {
   verrouille = false; // pendant le tour de l'ordinateur
   /** place prise par l'interface en haut et en bas de l'écran (px) */
   marges = { haut: 80, bas: 84 };
+  /** téléphone ou tablette : textures plus petites */
+  readonly leger = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 700;
   private matsTuile = new Map<string, THREE.MeshPhysicalMaterial>();
 
   constructor(private conteneur: HTMLElement, private ev: EvenementsVue) {
     this.rendu = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, this.leger ? 1.75 : 2));
     this.rendu.toneMapping = THREE.AgXToneMapping;
     this.rendu.toneMappingExposure = 1.05;
     this.rendu.shadowMap.enabled = true;
@@ -66,7 +70,7 @@ export class Vue3D {
     conteneur.appendChild(this.rendu.domElement);
     this.rendu.domElement.style.touchAction = 'none';
 
-    this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(32, 1, 1, 160);
     this.controles = new OrbitControls(this.camera, this.rendu.domElement);
     this.controles.enableDamping = true;
     this.controles.minPolarAngle = 0.0;
@@ -75,6 +79,11 @@ export class Vue3D {
     this.controles.maxDistance = 60;
     this.controles.enablePan = true;
     this.controles.screenSpacePanning = false;
+    // un doigt : seulement les lettres ; deux doigts : zoom et déplacement. Le plateau ne tourne qu'un peu.
+    this.controles.touches = { ONE: null as unknown as THREE.TOUCH, TWO: THREE.TOUCH.DOLLY_PAN };
+    this.controles.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.controles.minAzimuthAngle = -0.5;
+    this.controles.maxAzimuthAngle = 0.5;
 
     this.scene.background = new THREE.Color('#2a2420');
     this.scene.environmentIntensity = 0.5;
@@ -116,33 +125,26 @@ export class Vue3D {
   async charger() {
     const chargeur = new GLTFLoader();
     const [tuile, chevalet] = await Promise.all([
-      chargeur.loadAsync(`${BASE}modeles/tuile.glb`),
-      chargeur.loadAsync(`${BASE}modeles/chevalet.glb`),
+      chargeur.loadAsync(fichier('modeles/tuile.glb')),
+      chargeur.loadAsync(fichier('modeles/chevalet.glb')),
     ]);
     this.geoTuile = (tuile.scene.getObjectByProperty('type', 'Mesh') as THREE.Mesh).geometry;
     this.geoChevalet = (chevalet.scene.getObjectByProperty('type', 'Mesh') as THREE.Mesh).geometry;
     const tl = new THREE.TextureLoader();
     const aniso = this.rendu.capabilities.getMaxAnisotropy();
     const charge = async (nom: string, couleur = false) => {
-      const t = await tl.loadAsync(`${BASE}textures/${nom}.jpg`);
+      const t = await tl.loadAsync(fichier(`textures/${nom}.jpg`));
       if (couleur) t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.anisotropy = aniso;
       return t;
     };
-    const [hdr, nC, nN, nR, tC, tN, tR, lN, lR, erable] = await Promise.all([
-      new HDRLoader().loadAsync(`${BASE}textures/salon.hdr`),
+    const [hdr, nC, nN, nR, tC, tN, tR, lN, lR] = await Promise.all([
+      new HDRLoader().loadAsync(fichier('textures/salon.hdr')),
       charge('noyer-couleur', true), charge('noyer-normale'), charge('noyer-rugosite'),
       charge('table-couleur', true), charge('table-normale'), charge('table-rugosite'),
       charge('lin-normale'), charge('lin-rugosite'),
-      new Promise<HTMLImageElement>((ok, ko) => {
-        const i = new Image();
-        i.onload = () => ok(i);
-        i.onerror = ko;
-        i.src = `${BASE}textures/erable-couleur.jpg`;
-      }),
     ]);
-    definirBoisTuile(erable);
     hdr.mapping = THREE.EquirectangularReflectionMapping;
     const pmrem = new THREE.PMREMGenerator(this.rendu);
     this.scene.environment = pmrem.fromEquirectangular(hdr).texture;
@@ -223,9 +225,42 @@ export class Vue3D {
     const socle = new THREE.Mesh(geoSocle, this.matBois);
     socle.castShadow = socle.receiveShadow = true;
     this.plateau.add(socle);
+    // cadre : même contour, évidé au-dessus de la grille, qui monte jusqu'au haut des arêtes
+    const cadreForme = forme.clone();
+    const m = n / 2 + 0.1;
+    const trou = new THREE.Path();
+    trou.moveTo(-m, -m);
+    trou.lineTo(-m, m);
+    trou.lineTo(m, m);
+    trou.lineTo(m, -m);
+    trou.lineTo(-m, -m);
+    cadreForme.holes.push(trou);
+    const geoCadre = new THREE.ExtrudeGeometry(cadreForme, {
+      depth: CREUX + 0.02,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.03,
+      bevelSegments: 3,
+      curveSegments: 8,
+    });
+    geoCadre.rotateX(-Math.PI / 2);
+    const pc = geoCadre.attributes.position as THREE.BufferAttribute;
+    const uvc = new Float32Array(pc.count * 2);
+    for (let i = 0; i < pc.count; i++) {
+      uvc[i * 2] = pc.getX(i) / 18 + pc.getY(i) / 40;
+      uvc[i * 2 + 1] = pc.getZ(i) / 18;
+    }
+    geoCadre.setAttribute('uv', new THREE.BufferAttribute(uvc, 2));
+    const cadreBois = new THREE.Mesh(geoCadre, this.matBois);
+    cadreBois.position.y = SURFACE - 0.02; // du fond des cases jusqu'un peu au-dessus des arêtes
+    cadreBois.castShadow = cadreBois.receiveShadow = true;
+    this.plateau.add(cadreBois);
 
     // surface de jeu, légèrement en creux par rapport au cadre
-    const { carte, relief } = texturePlateau(regles, this.rendu.capabilities.getMaxAnisotropy());
+    const { carte, relief } = texturePlateau(regles, this.rendu.capabilities.getMaxAnisotropy(), this.leger);
+    for (const m of this.matsTuile.values()) m.dispose();
+    this.matsTuile.clear();
+    this.atlas = atlasTuiles((l) => valeurLettre(regles, l), this.leger, this.rendu.capabilities.getMaxAnisotropy());
     const surface = new THREE.Mesh(
       new THREE.PlaneGeometry(n, n),
       new THREE.MeshPhysicalMaterial({
@@ -246,6 +281,20 @@ export class Vue3D {
     surface.receiveShadow = true;
     surface.name = 'surface';
     this.plateau.add(surface);
+    // arêtes entre les cases : chaque case est un petit logement où la tuile se cale
+    const morceaux: THREE.BufferGeometry[] = [];
+    const largeur = 0.06;
+    for (let k = 0; k <= n; k++) {
+      const x = k - n / 2;
+      morceaux.push(new THREE.BoxGeometry(largeur, CREUX, n).translate(x, SURFACE + CREUX / 2, 0));
+      morceaux.push(new THREE.BoxGeometry(n, CREUX, largeur).translate(0, SURFACE + CREUX / 2, x));
+    }
+    const aretes = new THREE.Mesh(
+      mergeGeometries(morceaux),
+      new THREE.MeshStandardMaterial({ color: '#1f2e26', roughness: 0.6 }),
+    );
+    aretes.castShadow = aretes.receiveShadow = true;
+    this.plateau.add(aretes);
     // listel doré autour de la grille
     const listel = new THREE.Mesh(
       new THREE.RingGeometry(0, 1, 4, 1),
@@ -255,16 +304,17 @@ export class Vue3D {
     for (let i = 0; i < 4; i++) {
       const barre = new THREE.Mesh(new THREE.BoxGeometry(n + 0.16, 0.04, 0.08), listel.material);
       const a = (i * Math.PI) / 2;
-      barre.position.set(Math.sin(a) * (n / 2 + 0.04), SURFACE + 0.01, Math.cos(a) * (n / 2 + 0.04));
+      barre.position.set(Math.sin(a) * (n / 2 + 0.04), 0.005, Math.cos(a) * (n / 2 + 0.04));
       barre.rotation.y = a;
       barre.castShadow = true;
       cadre.add(barre);
     }
     this.plateau.add(cadre);
-    // le cadre en bois monte un peu au-dessus de la surface
-    socle.position.y = -0.03;
+    // le socle s'arrête juste sous le fond des cases
+    socle.position.y = SURFACE; // dessus du socle 2 cm sous le fond des cases : pas de scintillement
 
     this.construireChevalet();
+    this.construireChevaletAdverse();
     this.cadrer();
   }
 
@@ -279,6 +329,34 @@ export class Vue3D {
     this.chevaletGroupe.add(c);
     this.longueurChevalet = longueur;
     this.placerChevalet(n);
+  }
+
+  private chevaletAdverse = new THREE.Group();
+  private tuilesAdverses: THREE.Mesh[] = [];
+  private construireChevaletAdverse() {
+    this.chevaletAdverse.clear();
+    if (!this.chevaletAdverse.parent) this.scene.add(this.chevaletAdverse);
+    const c = new THREE.Mesh(this.geoChevalet, this.matBois);
+    c.castShadow = c.receiveShadow = true;
+    c.scale.set(this.longueurChevalet / 8.6, 1, 1);
+    this.chevaletAdverse.add(c);
+    // en face du joueur, de l'autre côté du plateau, la marche tournée vers l'ordinateur
+    this.chevaletAdverse.position.set(0, -0.6, -(this.regles.taille / 2 + 1.75));
+  }
+
+  /** Tuiles de l'ordinateur, vues de dos sur son chevalet. */
+  afficherChevaletAdverse(nombre: number) {
+    for (const t of this.tuilesAdverses) this.chevaletAdverse.remove(t);
+    this.tuilesAdverses = [];
+    for (let i = 0; i < nombre; i++) {
+      const t = this.nouvelleTuile('', true);
+      // même pose que sur le chevalet du joueur, mais retournée (on en voit le dos)
+      const x = (i - (nombre - 1) / 2) * 1.06;
+      t.position.set(-x, 0.22 + 0.46 * Math.cos(0.32), -(0.75 - 0.46 * Math.sin(0.32)));
+      t.rotation.set(Math.PI / 2 - 0.32, Math.PI, 0, 'YXZ'); // debout, face tournée vers l'ordinateur
+      this.chevaletAdverse.add(t);
+      this.tuilesAdverses.push(t);
+    }
   }
 
   private longueurChevalet = 8.6;
@@ -325,38 +403,47 @@ export class Vue3D {
   }
 
   // ------------------------------------------------------------------ tuiles
-  private materiauTuile(lettre: string, joker: boolean, variante = 0) {
-    const cle = `${lettre}|${joker}|${variante}`;
+  private atlas!: AtlasTuiles;
+  private materiauTuile(lettre: string, joker: boolean) {
+    const cle = `${lettre}|${joker}`;
     let m = this.matsTuile.get(cle);
     if (!m) {
-      const { carte, normale } = textureTuile(lettre, joker ? 0 : valeurLettre(this.regles, lettre), joker, variante, this.rendu.capabilities.getMaxAnisotropy());
-      // érable verni satiné
+      const a = this.atlas;
+      const [col, lig] = a.cellule(lettre, joker);
+      const morceau = (t: THREE.Texture) => {
+        const x = t.clone(); // partage la même image : une seule texture en mémoire graphique
+        x.repeat.set(1 / a.colonnes, 1 / a.lignes);
+        x.offset.set(col / a.colonnes, lig / a.lignes);
+        return x;
+      };
+      // ivoire satiné, légèrement translucide sur les bords
       m = new THREE.MeshPhysicalMaterial({
-        map: carte,
-        normalMap: normale,
-        normalScale: new THREE.Vector2(1, 1),
-        roughness: 0.48,
-        clearcoat: 0.7,
-        clearcoatRoughness: 0.22,
-        clearcoatNormalMap: normale,
-        sheen: 0.15,
-        sheenColor: new THREE.Color('#fff4dc'),
+        map: morceau(a.carte),
+        normalMap: morceau(a.normale),
+        roughness: 0.34,
+        clearcoat: 0.5,
+        clearcoatRoughness: 0.18,
+        sheen: 0.25,
+        sheenRoughness: 0.5,
+        sheenColor: new THREE.Color('#fff6e4'),
       });
       this.matsTuile.set(cle, m);
     }
     return m;
   }
 
-  private compteurVariante = 0;
-  private nouvelleTuile(lettre: string, joker: boolean, variante = this.compteurVariante++ % VARIANTES_TUILE) {
-    const t = new THREE.Mesh(this.geoTuile, this.materiauTuile(lettre, joker, variante));
+  private nouvelleTuile(lettre: string, joker: boolean) {
+    const t = new THREE.Mesh(this.geoTuile, this.materiauTuile(lettre, joker));
     t.castShadow = true;
     t.receiveShadow = true;
     return t;
   }
 
   /** Tuiles déjà jouées. dernieres = cases du dernier coup (mises en évidence). */
+  private volantes: THREE.Mesh[] = [];
   afficherGrille(grille: Grille, dernieres: Array<[number, number]> = []) {
+    for (const t of this.volantes) this.scene.remove(t);
+    this.volantes = [];
     this.posees.clear();
     this.dernierCoup.clear();
     this.occupees.clear();
@@ -364,7 +451,7 @@ export class Vue3D {
       ligne.forEach((cas, c) => {
         if (!cas) return;
         this.occupees.add(`${l},${c}`);
-        const t = this.nouvelleTuile(cas.lettre, cas.joker, (l * 7 + c * 3) % VARIANTES_TUILE);
+        const t = this.nouvelleTuile(cas.lettre, cas.joker);
         const p = this.centreCase(l, c);
         t.position.copy(p);
         const ombre = new THREE.Mesh(this.geoOmbre, this.matOmbre);
@@ -382,7 +469,7 @@ export class Vue3D {
       );
       marque.rotation.x = -Math.PI / 2;
       marque.scale.setScalar(Math.SQRT2 * 0.96);
-      marque.position.copy(this.centreCase(l, c)).setY(SURFACE + 0.005);
+      marque.position.copy(this.centreCase(l, c)).setY(0.003); // posé sur les arêtes, autour de la case
       this.dernierCoup.add(marque);
     }
   }
@@ -445,21 +532,62 @@ export class Vue3D {
         new Promise<void>((fin) => {
           const t = this.nouvelleTuile(p.lettre, p.joker);
           const arrivee = this.centreCase(p.ligne, p.colonne);
-          const depart = arrivee.clone().add(new THREE.Vector3(0, 3, -(this.regles.taille / 2 + 3) - arrivee.z));
+          // départ : une tuile du chevalet de l'ordinateur (qui disparaît de son chevalet)
+          const source = this.tuilesAdverses[i % Math.max(1, this.tuilesAdverses.length)];
+          const depart = new THREE.Vector3();
+          const qDepart = new THREE.Quaternion();
+          if (source) {
+            source.getWorldPosition(depart);
+            source.getWorldQuaternion(qDepart);
+          } else depart.set(0, 1, -(this.regles.taille / 2 + 2));
+          const qArrivee = new THREE.Quaternion();
+          const haut = depart.clone().add(new THREE.Vector3(0, 0.9, 0));
+          const axeY = new THREE.Vector3(0, 1, 0);
+          const tourne = new THREE.Quaternion();
+          const sens = i % 2 ? 1 : -1;
           t.position.copy(depart);
+          t.quaternion.copy(qDepart);
           t.visible = false;
           this.scene.add(t);
-          let temps = -i * 0.12;
+          const sortie = 0.3; // la tuile sort du chevalet
+          const vol = 0.85; // elle vole en tournant jusqu'à sa case
+          const rebond = 0.35; // et se cale avec un petit rebond
+          let temps = -i * 0.38;
+          const lisse = (k: number) => k * k * (3 - 2 * k);
           this.animations.push((dt) => {
             temps += dt;
             if (temps < 0) return true;
+            if (source && source.visible) source.visible = false;
             t.visible = true;
-            const k = Math.min(1, temps / 0.45);
-            const e = 1 - Math.pow(1 - k, 3);
-            t.position.lerpVectors(depart, arrivee, e);
-            t.position.y += Math.sin(e * Math.PI) * 1.2;
+            if (temps < sortie) {
+              const k = lisse(temps / sortie);
+              t.position.lerpVectors(depart, haut, k);
+              t.position.x += Math.sin(temps * 40) * 0.03 * (1 - k); // petit tremblement en sortant
+              return true;
+            }
+            if (temps < sortie + vol) {
+              const k = (temps - sortie) / vol;
+              const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+              t.position.lerpVectors(haut, arrivee, e);
+              t.position.y += Math.sin(e * Math.PI) * 2.6;
+              // retournement : on voyait le dos de la tuile, elle montre sa lettre en vol, avec un tour sur elle-même
+              tourne.setFromAxisAngle(axeY, sens * (1 - e) * Math.PI * 2);
+              t.quaternion.slerpQuaternions(qDepart, qArrivee, Math.min(1, e * 1.25)).premultiply(tourne);
+              const etire = 1 + Math.sin(e * Math.PI) * 0.08;
+              t.scale.set(1 / Math.sqrt(etire), etire, 1 / Math.sqrt(etire));
+              return true;
+            }
+            const k = Math.min(1, (temps - sortie - vol) / rebond);
+            // atterrissage : écrasement puis petit saut amorti
+            const amorti = Math.exp(-5 * k);
+            t.position.copy(arrivee);
+            t.position.y += Math.abs(Math.sin(k * Math.PI * 2)) * 0.18 * amorti;
+            const ecrase = 1 - Math.cos(k * Math.PI * 3) * 0.12 * amorti;
+            t.scale.set(1 + (1 - ecrase) * 0.5, ecrase, 1 + (1 - ecrase) * 0.5);
+            t.quaternion.copy(qArrivee);
             if (k >= 1) {
-              this.scene.remove(t);
+              t.scale.set(1, 1, 1);
+              this.volantes.push(t); // reste en place jusqu'au prochain affichage de la grille
               fin();
               return false;
             }
@@ -645,14 +773,14 @@ export class Vue3D {
     const echelle = utile / H; // la zone utile ne couvre qu'une partie de la hauteur
     // on veut voir le plateau + le chevalet
     const largeur = n + 2;
-    const profondeur = n + 2.5 + 2.2 * this.ech;
+    const profondeur = n + 4.2 + 2.2 * this.ech;
     const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * echelle);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * asp);
     const polaire = this.vueDeDessus ? 0.12 : asp < 0.9 ? 0.45 : 0.62;
     const dH = largeur / 2 / Math.tan(hfov / 2);
     const dV = (profondeur * Math.cos(polaire * 0.8)) / 2 / Math.tan(vfov / 2);
     const d = Math.max(dH, dV) * 1.04;
-    const cible = new THREE.Vector3(0, 0, 0.6 + 0.8 * this.ech);
+    const cible = new THREE.Vector3(0, 0, -0.3 + 0.8 * this.ech);
     const pos = new THREE.Vector3(0, Math.cos(polaire) * d, Math.sin(polaire) * d).add(cible);
     this.animerCamera(pos, cible);
   }
