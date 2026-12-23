@@ -663,6 +663,16 @@ export class Vue3D {
     this.rendu.render(this.scene, this.camera);
   }
 
+  /** Position à l'écran (px) d'une case ou d'une tuile du chevalet — pour les essais automatiques. */
+  ecran(cible: { ligne: number; colonne: number } | { chevalet: number }) {
+    const p = 'chevalet' in cible
+      ? this.tuilesJoueur.find((t) => 'chevalet' in t.ou && t.ou.chevalet === cible.chevalet)!.objet.position.clone()
+      : this.centreCase(cible.ligne, cible.colonne).setY(0.1);
+    p.project(this.camera);
+    const r = this.rendu.domElement.getBoundingClientRect();
+    return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height };
+  }
+
   /** Capture (pour les maquettes et les tests) */
   capture(): string {
     this.rendu.render(this.scene, this.camera);

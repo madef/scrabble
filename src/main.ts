@@ -181,6 +181,7 @@ async function ouvrirPartie(depart: Partie) {
   });
   await Promise.all([vue.charger(), document.fonts.ready, demarrerMoteur()]);
   vue.construirePlateau(partie.regles);
+  if (params.has('maquette')) Object.assign(window, { vue, meilleur: () => moteur.meilleurs(partie, 1) });
   const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
   const majMarges = () => {
     if (!vue) return;
