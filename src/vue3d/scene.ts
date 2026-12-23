@@ -1042,7 +1042,7 @@ export class Vue3D {
         if (t.parent !== this.fantomes) return false;
         temps += dt;
         if (temps < 0) return true;
-        m.opacity = 0.42 + Math.sin(temps * 3.2) * 0.14; // respire doucement
+        m.opacity = 0.7 + Math.sin(temps * 3.2) * 0.16; // respire doucement
         t.position.y = SURFACE + 0.02 + Math.max(0, 0.25 - temps) * 2;
         return true;
       });

@@ -8,7 +8,8 @@ export type Requete =
   | { id: number; type: 'verifier'; partie: Partie; poses: Pose[] }
   /** niveau absent : celui du joueur au trait (1 par défaut) */
   | { id: number; type: 'ordinateur'; partie: Partie; niveau?: number }
-  | { id: number; type: 'meilleurs'; partie: Partie; n: number }
+  /** courants : ne proposer que des mots courants (revue d'une partie de niveau débutant ou moyen) */
+  | { id: number; type: 'meilleurs'; partie: Partie; n: number; courants?: boolean }
   | { id: number; type: 'contient'; mot: string }
   | { id: number; type: 'ajustements'; ajustements: Ajustements }
   | { id: number; type: 'statut'; mot: string }

@@ -342,3 +342,19 @@ a.btn { text-decoration: none; color: inherit; }
 /* lettre qui revient dans le chevalet 2D : elle grandit et se pose */
 .chevalet2d .tuile-mini.revient { animation: revient 0.45s cubic-bezier(0.2, 1.4, 0.4, 1); box-shadow: 0 0 0 3px #6fd6ff, 0 2px 0 #c8b78f; }
 @keyframes revient { 0% { transform: translateY(-46px) scale(0.25); opacity: 0; } 60% { transform: translateY(0) scale(1.18); opacity: 1; } 100% { transform: none; } }
+
+/* ------------------------------------------------------------ revue d'une partie */
+.revue { width: min(560px, calc(100% - 12px)); background: var(--carte); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--bord); border-radius: 18px; padding: 10px 12px; pointer-events: auto; max-height: 46vh; overflow-y: auto; touch-action: pan-y; }
+.revue .rang-tuiles { margin-bottom: 6px; gap: 4px; }
+.revue .rang-tuiles .tuile-mini { width: 32px; font-size: 1rem; pointer-events: none; }
+.verdict-revue { margin: 2px 0 8px; text-align: center; font-weight: 600; font-size: 0.92rem; }
+.verdict-revue.bravo { color: var(--vert); }
+.options-revue { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+.option-revue { display: grid; grid-template-columns: 6.2em 1fr auto; align-items: center; gap: 8px; text-align: left; padding: 7px 10px; border-radius: 11px; border: 1px solid var(--bord); background: rgba(0, 0, 0, 0.18); }
+.option-revue small { color: var(--doux); font-size: 0.72rem; }
+.option-revue b { font-family: var(--serif); letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option-revue span { color: var(--or); font-weight: 700; font-size: 0.88rem; white-space: nowrap; }
+.option-revue.meilleur small { color: var(--or); }
+.option-revue.actif { border-color: #4fc8ff; background: rgba(79, 200, 255, 0.1); }
+.liste-parties li.cliquable { cursor: pointer; }
+.liste-parties li.cliquable:hover { background: rgba(241, 232, 212, 0.05); }

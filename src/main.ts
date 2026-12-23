@@ -7,6 +7,7 @@ import * as moteur from './moteur/client';
 import { nouvellePartie, jouerCoup, echangePossible, rejouerPartie, JOKER } from './moteur/partie';
 import { chargerCorrections, corriger, definition } from './ui/corrections';
 import { ecranAdmin } from './ui/admin';
+import { ouvrirRevue } from './ui/revue';
 import { graineAleatoire } from './moteur/hasard';
 import { valeurLettre } from './moteur/regles';
 import type { Coup, Partie, Pose } from './moteur/types';
@@ -109,9 +110,9 @@ function accueil() {
         h('ul', { class: 'liste-parties' },
           ...parties.slice(0, 30).map((p) => {
             const r = resultat(p);
-            return h('li', {},
+            return h('li', { class: 'cliquable', title: 'Revoir mes coups', onclick: () => void ouvrirRevue(app, p, accueil) },
               h('span', {}, new Date(p.debut).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), ' · ', h('span', { class: 'note' }, nomNiveau(p.joueurs[1].niveau))),
-              h('span', { class: r > 0 ? 'gagne' : r < 0 ? 'perdu' : '' }, `${p.joueurs[0].score} – ${p.joueurs[1].score}`),
+              h('span', { class: r > 0 ? 'gagne' : r < 0 ? 'perdu' : '' }, `${p.joueurs[0].score} – ${p.joueurs[1].score}`, h('small', { class: 'note' }, '  revoir ›')),
             );
           }),
         ),
@@ -719,6 +720,7 @@ async function ouvrirPartie(depart: Partie) {
       ),
       h('div', { class: 'ligne-boutons' },
         h('button', { class: 'btn', onclick: () => { f.fermer(); } }, 'Voir le plateau'),
+        h('button', { class: 'btn', onclick: () => { f.fermer(); const p = partie; vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; void ouvrirRevue(app, p, accueil); } }, 'Revoir mes coups'),
         h('button', { class: 'btn principal', onclick: () => { f.fermer(); vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }, 'Accueil'),
       ),
     ));
@@ -764,6 +766,7 @@ async function maquette(coups: number) {
   let p = nouvellePartie(stockage.regles(), [{ nom: stockage.profil()!.nom, ordinateur: false }, { nom: 'Ordinateur', ordinateur: true, niveau: Number(params.get('niveau')) || 2 }], 20261223);
   for (let i = 0; i < coups && !p.terminee; i++) p = jouerCoup(p, await moteur.coupOrdinateur(p, 3));
   if (p.tour !== 0 && !p.terminee) p = jouerCoup(p, await moteur.coupOrdinateur(p, 3));
+  if (params.has('revue')) return ouvrirRevue(app, p, accueil); // essai de la revue sur cette partie
   await ouvrirPartie(p);
 }
 

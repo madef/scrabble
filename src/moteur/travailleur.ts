@@ -59,7 +59,11 @@ async function traiter(r: Requete): Promise<Reponse> {
       return { id: r.id, ok: true, resultat: choisirCoup(p, d, niveau, hasard, filtre) };
     }
     case 'meilleurs':
-      return { id: r.id, ok: true, resultat: meilleursCoups(r.partie, d, r.n, lx.aDesRetraits ? (m) => lx.contient(m) : undefined) };
+      return {
+        id: r.id,
+        ok: true,
+        resultat: meilleursCoups(r.partie, d, r.n, r.courants && lx.courants ? (m) => lx.courant(m) : lx.aDesRetraits ? (m) => lx.contient(m) : undefined),
+      };
     case 'contient':
       return { id: r.id, ok: true, resultat: lx.contient(r.mot) };
     case 'idees':

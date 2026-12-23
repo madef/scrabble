@@ -71,9 +71,9 @@ export async function coupOrdinateur(partie: Partie, niveau?: number): Promise<C
 }
 
 /** Les n meilleurs coups (par points) du joueur au trait. */
-export async function meilleurs(partie: Partie, n: number): Promise<Extract<Coup, { type: 'pose' }>[]> {
+export async function meilleurs(partie: Partie, n: number, courants = false): Promise<Extract<Coup, { type: 'pose' }>[]> {
   await pret();
-  return envoyer<'meilleurs'>({ type: 'meilleurs', partie, n });
+  return envoyer<'meilleurs'>({ type: 'meilleurs', partie, n, courants });
 }
 
 /** Le mot est-il dans le dictionnaire ? */
