@@ -27,3 +27,9 @@ Maquette d'une partie avancée de n coups : `/?maquette=10`.
 `docker compose -p lettre-dev -f compose.dev.yaml up -d --build` → conteneur `lettre-dev-web`
 sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 `https://dev-lettre.deflotte.fr` → `http://lettre-dev-web:80`.
+
+## Textures
+
+`public/textures/` : textures Poly Haven (CC0) — `noyer-*` (wood_table_001, plateau et chevalet),
+`table-*` (oak_veneer_01), `erable-*` (white_maple_veneer, tuiles), `lin-*` (rough_linen, cases),
+`salon.hdr` (anniversary_lounge 1k, éclairage).

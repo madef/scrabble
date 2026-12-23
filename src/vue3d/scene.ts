@@ -2,11 +2,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import type { Regles } from '../moteur/regles';
 import { valeurLettre } from '../moteur/regles';
 import type { Grille, Pose } from '../moteur/types';
-import { textureNappe, texturePlateau, textureTuile } from './textures';
+import { definirBoisTuile, textureOmbreContact, texturePlateau, textureTuile, VARIANTES_TUILE } from './textures';
 
 const BASE = import.meta.env.BASE_URL;
 const SURFACE = 0.0; // hauteur de la surface de jeu
@@ -59,10 +59,10 @@ export class Vue3D {
   constructor(private conteneur: HTMLElement, private ev: EvenementsVue) {
     this.rendu = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.rendu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.rendu.toneMapping = THREE.ACESFilmicToneMapping;
-    this.rendu.toneMappingExposure = 0.82;
+    this.rendu.toneMapping = THREE.AgXToneMapping;
+    this.rendu.toneMappingExposure = 1.05;
     this.rendu.shadowMap.enabled = true;
-    this.rendu.shadowMap.type = THREE.PCFShadowMap;
+    this.rendu.shadowMap.type = THREE.VSMShadowMap;
     conteneur.appendChild(this.rendu.domElement);
     this.rendu.domElement.style.touchAction = 'none';
 
@@ -76,33 +76,22 @@ export class Vue3D {
     this.controles.enablePan = true;
     this.controles.screenSpacePanning = false;
 
-    const pmrem = new THREE.PMREMGenerator(this.rendu);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.42;
-    this.scene.background = new THREE.Color('#1a1f1d');
+    this.scene.background = new THREE.Color('#2a2420');
+    this.scene.environmentIntensity = 0.5;
 
-    const soleil = new THREE.DirectionalLight('#fff1dc', 1.9);
-    soleil.position.set(-9, 22, 8);
+    // lumière principale : une fenêtre haute sur la gauche, ombres douces
+    const soleil = new THREE.DirectionalLight('#ffe6c4', 3.2);
+    soleil.position.set(-12, 20, -4);
     soleil.castShadow = true;
     soleil.shadow.mapSize.set(2048, 2048);
-    soleil.shadow.camera.left = soleil.shadow.camera.bottom = -14;
-    soleil.shadow.camera.right = soleil.shadow.camera.top = 14;
-    soleil.shadow.radius = 4;
-    soleil.shadow.bias = -0.0004;
-    soleil.shadow.normalBias = 0.02;
+    soleil.shadow.camera.left = soleil.shadow.camera.bottom = -15;
+    soleil.shadow.camera.right = soleil.shadow.camera.top = 15;
+    soleil.shadow.camera.near = 5;
+    soleil.shadow.camera.far = 60;
+    soleil.shadow.radius = 5;
+    soleil.shadow.blurSamples = 16;
+    soleil.shadow.bias = -0.0006;
     this.scene.add(soleil);
-    const contre = new THREE.DirectionalLight('#cfe0ff', 0.5);
-    contre.position.set(10, 8, -12);
-    this.scene.add(contre);
-
-    const nappe = new THREE.Mesh(
-      new THREE.PlaneGeometry(120, 120),
-      new THREE.MeshStandardMaterial({ map: textureNappe(), roughness: 0.95 }),
-    );
-    nappe.rotation.x = -Math.PI / 2;
-    nappe.position.y = -0.62;
-    nappe.receiveShadow = true;
-    this.scene.add(nappe);
 
     this.scene.add(this.plateau, this.posees, this.chevaletGroupe, this.dernierCoup);
 
@@ -133,24 +122,65 @@ export class Vue3D {
     this.geoTuile = (tuile.scene.getObjectByProperty('type', 'Mesh') as THREE.Mesh).geometry;
     this.geoChevalet = (chevalet.scene.getObjectByProperty('type', 'Mesh') as THREE.Mesh).geometry;
     const tl = new THREE.TextureLoader();
-    const [couleur, rugosite, relief] = await Promise.all(
-      ['bois-couleur', 'bois-rugosite', 'bois-relief'].map((n) => tl.loadAsync(`${BASE}modeles/${n}.jpg`)),
-    );
-    couleur.colorSpace = THREE.SRGBColorSpace;
-    for (const t of [couleur, rugosite, relief]) {
+    const aniso = this.rendu.capabilities.getMaxAnisotropy();
+    const charge = async (nom: string, couleur = false) => {
+      const t = await tl.loadAsync(`${BASE}textures/${nom}.jpg`);
+      if (couleur) t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.anisotropy = this.rendu.capabilities.getMaxAnisotropy();
-    }
+      t.anisotropy = aniso;
+      return t;
+    };
+    const [hdr, nC, nN, nR, tC, tN, tR, lN, lR, erable] = await Promise.all([
+      new HDRLoader().loadAsync(`${BASE}textures/salon.hdr`),
+      charge('noyer-couleur', true), charge('noyer-normale'), charge('noyer-rugosite'),
+      charge('table-couleur', true), charge('table-normale'), charge('table-rugosite'),
+      charge('lin-normale'), charge('lin-rugosite'),
+      new Promise<HTMLImageElement>((ok, ko) => {
+        const i = new Image();
+        i.onload = () => ok(i);
+        i.onerror = ko;
+        i.src = `${BASE}textures/erable-couleur.jpg`;
+      }),
+    ]);
+    definirBoisTuile(erable);
+    hdr.mapping = THREE.EquirectangularReflectionMapping;
+    const pmrem = new THREE.PMREMGenerator(this.rendu);
+    this.scene.environment = pmrem.fromEquirectangular(hdr).texture;
+    this.scene.environmentRotation.y = 1.2;
+    // le salon en fond, très flou et sombre : on devine la pièce sans être distrait
+    this.scene.background = hdr;
+    this.scene.backgroundBlurriness = 0.35;
+    this.scene.backgroundIntensity = 0.25;
+    this.scene.backgroundRotation.y = 1.2;
+    hdr.dispose = () => {};
+
     this.matBois = new THREE.MeshPhysicalMaterial({
-      map: couleur,
-      roughnessMap: rugosite,
-      normalMap: relief,
-      normalScale: new THREE.Vector2(0.6, 0.6),
-      roughness: 1,
-      clearcoat: 0.35,
-      clearcoatRoughness: 0.35,
+      map: nC,
+      normalMap: nN,
+      roughnessMap: nR,
+      roughness: 0.9,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.18,
+      normalScale: new THREE.Vector2(0.8, 0.8),
     });
+    this.linNormale = lN;
+    this.linRugosite = lR;
+
+    // table de chêne
+    for (const t of [tC, tN, tR]) t.repeat.set(2.2, 2.2);
+    const table = new THREE.Mesh(
+      new THREE.PlaneGeometry(70, 70),
+      new THREE.MeshPhysicalMaterial({ map: tC, normalMap: tN, roughnessMap: tR, roughness: 1, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
+    );
+    table.rotation.x = -Math.PI / 2;
+    table.position.y = -0.62;
+    table.receiveShadow = true;
+    this.scene.add(table);
   }
+  private linNormale!: THREE.Texture;
+  private geoOmbre = new THREE.PlaneGeometry(1.25, 1.25).rotateX(-Math.PI / 2);
+  private matOmbre = new THREE.MeshBasicMaterial({ map: textureOmbreContact(), transparent: true, opacity: 0.7, depthWrite: false, color: '#000' });
+  private linRugosite!: THREE.Texture;
 
   // ------------------------------------------------------------------ plateau
   construirePlateau(regles: Regles) {
@@ -201,11 +231,14 @@ export class Vue3D {
       new THREE.MeshPhysicalMaterial({
         map: carte,
         bumpMap: relief,
-        bumpScale: 2.5,
-        roughness: 0.78,
-        sheen: 0.4,
-        sheenRoughness: 0.8,
-        sheenColor: new THREE.Color('#fff7e6'),
+        bumpScale: 3,
+        normalMap: (() => { const t = this.linNormale.clone(); t.repeat.set(n / 3, n / 3); t.needsUpdate = true; return t; })(),
+        normalScale: new THREE.Vector2(0.9, 0.9),
+        roughnessMap: (() => { const t = this.linRugosite.clone(); t.repeat.set(n / 3, n / 3); t.needsUpdate = true; return t; })(),
+        roughness: 1,
+        sheen: 0.5,
+        sheenRoughness: 0.7,
+        sheenColor: new THREE.Color('#d8e2d8'),
       }),
     );
     surface.rotation.x = -Math.PI / 2;
@@ -292,27 +325,31 @@ export class Vue3D {
   }
 
   // ------------------------------------------------------------------ tuiles
-  private materiauTuile(lettre: string, joker: boolean) {
-    const cle = `${lettre}|${joker}`;
+  private materiauTuile(lettre: string, joker: boolean, variante = 0) {
+    const cle = `${lettre}|${joker}|${variante}`;
     let m = this.matsTuile.get(cle);
     if (!m) {
-      const { carte, relief } = textureTuile(lettre, joker ? 0 : valeurLettre(this.regles, lettre), joker);
+      const { carte, normale } = textureTuile(lettre, joker ? 0 : valeurLettre(this.regles, lettre), joker, variante, this.rendu.capabilities.getMaxAnisotropy());
+      // érable verni satiné
       m = new THREE.MeshPhysicalMaterial({
         map: carte,
-        bumpMap: relief,
-        bumpScale: 1.6,
-        roughness: 0.38,
-        clearcoat: 0.6,
-        clearcoatRoughness: 0.25,
-        sheen: 0.2,
+        normalMap: normale,
+        normalScale: new THREE.Vector2(1, 1),
+        roughness: 0.48,
+        clearcoat: 0.7,
+        clearcoatRoughness: 0.22,
+        clearcoatNormalMap: normale,
+        sheen: 0.15,
+        sheenColor: new THREE.Color('#fff4dc'),
       });
       this.matsTuile.set(cle, m);
     }
     return m;
   }
 
-  private nouvelleTuile(lettre: string, joker: boolean) {
-    const t = new THREE.Mesh(this.geoTuile, this.materiauTuile(lettre, joker));
+  private compteurVariante = 0;
+  private nouvelleTuile(lettre: string, joker: boolean, variante = this.compteurVariante++ % VARIANTES_TUILE) {
+    const t = new THREE.Mesh(this.geoTuile, this.materiauTuile(lettre, joker, variante));
     t.castShadow = true;
     t.receiveShadow = true;
     return t;
@@ -327,9 +364,12 @@ export class Vue3D {
       ligne.forEach((cas, c) => {
         if (!cas) return;
         this.occupees.add(`${l},${c}`);
-        const t = this.nouvelleTuile(cas.lettre, cas.joker);
+        const t = this.nouvelleTuile(cas.lettre, cas.joker, (l * 7 + c * 3) % VARIANTES_TUILE);
         const p = this.centreCase(l, c);
         t.position.copy(p);
+        const ombre = new THREE.Mesh(this.geoOmbre, this.matOmbre);
+        ombre.position.copy(p).setY(SURFACE + 0.003);
+        this.posees.add(ombre);
         t.rotation.y = ((l * 31 + c * 17) % 7 - 3) * 0.006; // pose pas parfaitement droite
         t.position.x += (((l * 13 + c * 7) % 5) - 2) * 0.006;
         this.posees.add(t);
@@ -617,6 +657,7 @@ export class Vue3D {
     this.animerCamera(pos, cible);
   }
 
+  private jetonCamera = 0;
   private animerCamera(pos: THREE.Vector3, cible: THREE.Vector3) {
     const p0 = this.camera.position.clone();
     const c0 = this.controles.target.clone();
@@ -626,7 +667,9 @@ export class Vue3D {
       return;
     }
     let k = 0;
+    const jeton = ++this.jetonCamera;
     this.animations.push((dt) => {
+      if (jeton !== this.jetonCamera) return false; // un cadrage plus récent a pris la main
       k = Math.min(1, k + dt / 0.6);
       const e = k * k * (3 - 2 * k);
       this.camera.position.lerpVectors(p0, pos, e);

@@ -9,7 +9,6 @@ export const COULEURS_BONUS: Record<Exclude<Bonus, ''>, { fond: string; texte: s
   L2: { fond: '#7e9f86', texte: '#f2f0e6', nom: 'LETTRE\n×2' },
 };
 const FOND_CASE = '#2f4539';
-const IVOIRE = '#f1e8d4';
 export const POLICE_TUILE = '"Fraunces", Georgia, serif';
 export const POLICE_UI = '"Inter", system-ui, sans-serif';
 
@@ -33,60 +32,116 @@ function bruitGrain(ctx: CanvasRenderingContext2D, l: number, h: number, force: 
   ctx.putImageData(img, 0, 0);
 }
 
-const cacheTuiles = new Map<string, { carte: THREE.Texture; relief: THREE.Texture }>();
+const cacheTuiles = new Map<string, { carte: THREE.Texture; normale: THREE.Texture }>();
+let boisTuile: HTMLImageElement | null = null;
+/** Image du bois des tuiles (érable), à donner avant de fabriquer les faces. */
+export function definirBoisTuile(img: HTMLImageElement) {
+  boisTuile = img;
+  cacheTuiles.clear();
+}
+export const VARIANTES_TUILE = 6;
 
-/** Face d'une tuile : lettre gravée + valeur. lettre '' = tuile vierge (joker). */
-export function textureTuile(lettre: string, valeur: number, joker = false, anisotropie = 8) {
-  const cle = `${lettre}|${valeur}|${joker}`;
+/** Carte de normales à partir d'une carte de hauteur (gris, 255 = haut). */
+function normalesDepuisHauteur(h: CanvasRenderingContext2D, T: number, force: number) {
+  const src = h.getImageData(0, 0, T, T).data;
+  const [c, ctx] = toile(T);
+  const out = ctx.createImageData(T, T);
+  const H = (x: number, y: number) => src[((Math.min(T - 1, Math.max(0, y)) * T + Math.min(T - 1, Math.max(0, x))) << 2)] / 255;
+  for (let y = 0; y < T; y++)
+    for (let x = 0; x < T; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * force;
+      const dy = (H(x, y + 1) - H(x, y - 1)) * force;
+      const l = Math.hypot(dx, dy, 1);
+      const i = (y * T + x) << 2;
+      out.data[i] = ((-dx / l) * 0.5 + 0.5) * 255;
+      out.data[i + 1] = ((dy / l) * 0.5 + 0.5) * 255; // convention OpenGL, texture non retournée (glTF)
+      out.data[i + 2] = ((1 / l) * 0.5 + 0.5) * 255;
+      out.data[i + 3] = 255;
+    }
+  ctx.putImageData(out, 0, 0);
+  return c;
+}
+
+/** Face d'une tuile en érable : lettre gravée et encrée, valeur. lettre '' = tuile blanche (joker).
+ *  variante : quel morceau du bois (chaque tuile a son propre veinage). */
+export function textureTuile(lettre: string, valeur: number, joker = false, variante = 0, anisotropie = 8) {
+  const cle = `${lettre}|${valeur}|${joker}|${variante}`;
   const deja = cacheTuiles.get(cle);
   if (deja) return deja;
-  const T = 256;
+  const T = 512;
   const [c, ctx] = toile(T);
-  ctx.fillStyle = IVOIRE;
-  ctx.fillRect(0, 0, T, T);
-  bruitGrain(ctx, T, T, 7, lettre.charCodeAt(0) || 3);
-  // lettre (la texture est vue depuis le dessus, l'UV v=1 est vers le fond du plateau)
-  const encre = joker ? '#8a5a2b' : '#2a2118';
-  ctx.fillStyle = encre;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'alphabetic';
-  if (lettre) {
-    ctx.font = `800 ${T * 0.6}px ${POLICE_TUILE}`;
-    ctx.fillText(lettre, T * 0.47, T * 0.74);
+  if (boisTuile) {
+    // un carré du placage, décalé et parfois tourné selon la variante
+    const w = boisTuile.width * 0.42;
+    const sx = ((variante * 0.37) % 0.58) * boisTuile.width;
+    const sy = ((variante * 0.61) % 0.58) * boisTuile.height;
+    ctx.save();
+    if (variante % 2) {
+      ctx.translate(T, 0);
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.drawImage(boisTuile, sx, sy, w, w, 0, 0, T, T);
+    ctx.restore();
+    // éclaircit légèrement : érable verni
+    ctx.fillStyle = 'rgba(255,244,220,0.18)';
+    ctx.fillRect(0, 0, T, T);
+  } else {
+    ctx.fillStyle = '#e9d9b8';
+    ctx.fillRect(0, 0, T, T);
   }
-  if (!joker && valeur > 0) {
-    ctx.font = `700 ${T * 0.19}px ${POLICE_TUILE}`;
-    ctx.textAlign = 'right';
-    ctx.fillText(String(valeur), T * 0.9, T * 0.88);
-  }
-  if (joker) {
-    ctx.strokeStyle = 'rgba(138,90,43,0.55)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(T * 0.5, T * 0.5, T * 0.4, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  // relief : même dessin, gravé (noir = creux)
-  const [r, rctx] = toile(T);
-  rctx.fillStyle = '#fff';
-  rctx.fillRect(0, 0, T, T);
-  rctx.filter = 'blur(1.2px)';
-  rctx.drawImage(c, 0, 0);
-  const img = rctx.getImageData(0, 0, T, T);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = img.data[i] < 120 ? 40 : 255;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-  }
-  rctx.putImageData(img, 0, 0);
+  // hauteur : blanc = surface, sombre = gravure
+  const [, hctx] = toile(T);
+  hctx.fillStyle = '#fff';
+  hctx.fillRect(0, 0, T, T);
+  const dessiner = (g: CanvasRenderingContext2D, couleur: string) => {
+    g.fillStyle = couleur;
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    if (lettre) {
+      g.font = `800 ${T * 0.6}px ${POLICE_TUILE}`;
+      g.fillText(lettre, T * 0.47, T * 0.75);
+    }
+    if (!joker && valeur > 0) {
+      g.font = `700 ${T * 0.19}px ${POLICE_TUILE}`;
+      g.textAlign = 'right';
+      g.fillText(String(valeur), T * 0.9, T * 0.89);
+    }
+  };
+  hctx.filter = 'blur(2.5px)';
+  dessiner(hctx, '#000');
+  hctx.filter = 'none';
+  // encre dans la gravure : un peu irrégulière, plus claire sur les bords
+  ctx.save();
+  ctx.globalAlpha = 0.92;
+  dessiner(ctx, joker ? '#7a4a20' : '#231710');
+  ctx.restore();
+  // usure légère et grain
+  bruitGrain(ctx, T, T, 6, (lettre.charCodeAt(0) || 3) + variante * 17);
   const carte = new THREE.CanvasTexture(c);
   carte.colorSpace = THREE.SRGBColorSpace;
   carte.anisotropy = anisotropie;
   carte.flipY = false; // UV glTF
-  const relief = new THREE.CanvasTexture(r);
-  relief.flipY = false;
-  const res = { carte, relief };
+  const normale = new THREE.CanvasTexture(normalesDepuisHauteur(hctx, T, 3.2));
+  normale.flipY = false;
+  normale.anisotropy = anisotropie;
+  const res = { carte, normale };
   cacheTuiles.set(cle, res);
   return res;
+}
+
+/** Ombre de contact douce (posée sous chaque tuile). */
+let ombreContact: THREE.Texture | null = null;
+export function textureOmbreContact() {
+  if (ombreContact) return ombreContact;
+  const T = 128;
+  const [c, ctx] = toile(T);
+  ctx.filter = 'blur(10px)';
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.roundRect(T * 0.2, T * 0.2, T * 0.6, T * 0.6, T * 0.08);
+  ctx.fill();
+  ombreContact = new THREE.CanvasTexture(c);
+  return ombreContact;
 }
 
 /** Surface de jeu : cases, rainures, cases bonus et leurs étiquettes. Renvoie carte + relief. */

@@ -1,6 +1,6 @@
 # Fabrique les modèles et textures du jeu.
 # Lancement : blender -b -P blender/modeles.py -- <dossier de sortie>
-# Sortie : tuile.glb, chevalet.glb, bois-couleur.jpg, bois-rugosite.jpg, bois-relief.jpg
+# Sortie : tuile.glb, chevalet.glb (les textures de bois viennent de Poly Haven, CC0, dans public/textures)
 import bpy, bmesh, sys, os, math
 
 sortie = sys.argv[sys.argv.index('--') + 1] if '--' in sys.argv else 'public/modeles'
@@ -55,7 +55,9 @@ for f in bm.faces:
         if f.normal.z > 0.3:
             l[uv].uv = (x / 0.92 + 0.5, y / 0.92 + 0.5)
         else:
-            l[uv].uv = (0.02, 0.02)  # côtés : coin de la texture, laissé couleur unie
+            # côtés et dessous : bande du haut de la texture (bois sans encre), le fil du bois suit le tour
+            tour = (x + y) / 0.92 * 0.5 + 0.5 if abs(f.normal.x) < 0.7 else (y - x) / 0.92 * 0.5 + 0.5
+            l[uv].uv = (min(0.98, max(0.02, tour)), 0.985 - 0.05 * max(0.0, min(1.0, (z + 0.1) / 0.2)))
 bm.to_mesh(t.data); bm.free()
 for p in t.data.polygons:
     p.use_smooth = True
@@ -96,81 +98,4 @@ for p in c.data.polygons:
 c.data.materials.append(bpy.data.materials.new('bois'))
 exporter('chevalet.glb', [c])
 
-# ---------------------------------------------------------------- textures de bois (noyer), cuites en Cycles
-vider()
-sc = bpy.context.scene
-sc.render.engine = 'CYCLES'
-sc.cycles.device = 'CPU'
-sc.cycles.samples = 16
-bpy.ops.mesh.primitive_plane_add(size=2)
-pl = bpy.context.object
-bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.uv.unwrap(); bpy.ops.object.mode_set(mode='OBJECT')
-m = bpy.data.materials.new('noyer'); m.use_nodes = True; pl.data.materials.append(m)
-nt = m.node_tree; N = nt.nodes; Lk = nt.links
-N.clear()
-out = N.new('ShaderNodeOutputMaterial')
-bsdf = N.new('ShaderNodeBsdfPrincipled')
-Lk.new(bsdf.outputs[0], out.inputs[0])
-coord = N.new('ShaderNodeTexCoord')
-mp = N.new('ShaderNodeMapping'); mp.inputs['Scale'].default_value = (1.0, 0.12, 1.0)
-Lk.new(coord.outputs['UV'], mp.inputs[0])
-# veines : bruit étiré + vagues
-bruit = N.new('ShaderNodeTexNoise'); bruit.inputs['Scale'].default_value = 3.0; bruit.inputs['Detail'].default_value = 10; bruit.inputs['Roughness'].default_value = 0.68
-mp3 = N.new('ShaderNodeMapping'); mp3.inputs['Scale'].default_value = (9.0, 0.35, 1.0)
-Lk.new(coord.outputs['UV'], mp3.inputs[0])
-Lk.new(mp3.outputs[0], bruit.inputs['Vector'])
-vague = N.new('ShaderNodeTexWave'); vague.wave_type = 'BANDS'; vague.bands_direction = 'X'
-vague.inputs['Scale'].default_value = 7.0; vague.inputs['Distortion'].default_value = 9.0; vague.inputs['Detail Scale'].default_value = 0.6; vague.inputs['Detail'].default_value = 6
-Lk.new(mp.outputs[0], vague.inputs['Vector'])
-mp2 = N.new('ShaderNodeMapping'); mp2.inputs['Scale'].default_value = (1.0, 0.015, 1.0)
-Lk.new(coord.outputs['UV'], mp2.inputs[0])
-fin = N.new('ShaderNodeTexNoise'); fin.inputs['Scale'].default_value = 220.0; fin.inputs['Detail'].default_value = 2
-Lk.new(mp2.outputs[0], fin.inputs['Vector'])
-mel = N.new('ShaderNodeMix'); mel.data_type = 'FLOAT'; mel.inputs['Factor'].default_value = 0.8
-Lk.new(vague.outputs['Fac'], mel.inputs['A']); Lk.new(bruit.outputs['Fac'], mel.inputs['B'])
-mel2 = N.new('ShaderNodeMix'); mel2.data_type = 'FLOAT'; mel2.inputs['Factor'].default_value = 0.3
-Lk.new(mel.outputs['Result'], mel2.inputs['A']); Lk.new(fin.outputs['Fac'], mel2.inputs['B'])
-rampe = N.new('ShaderNodeValToRGB')
-e = rampe.color_ramp.elements
-e[0].position = 0.25; e[0].color = (0.055, 0.025, 0.012, 1)
-e[1].position = 0.8; e[1].color = (0.30, 0.16, 0.075, 1)
-mid = e.new(0.55); mid.color = (0.16, 0.075, 0.034, 1)
-Lk.new(mel2.outputs['Result'], rampe.inputs[0])
-Lk.new(rampe.outputs[0], bsdf.inputs['Base Color'])
-rug = N.new('ShaderNodeMapRange'); rug.inputs['To Min'].default_value = 0.42; rug.inputs['To Max'].default_value = 0.62
-Lk.new(mel2.outputs['Result'], rug.inputs[0]); Lk.new(rug.outputs[0], bsdf.inputs['Roughness'])
-relief = N.new('ShaderNodeBump'); relief.inputs['Strength'].default_value = 0.25
-Lk.new(mel2.outputs['Result'], relief.inputs['Height']); Lk.new(relief.outputs[0], bsdf.inputs['Normal'])
-
-def cuire(nom, type_cuisson, sortie_noeud=None, couleur=False):
-    img = bpy.data.images.new(nom, 2048, 2048, float_buffer=False)
-    if not couleur:
-        img.colorspace_settings.name = 'Non-Color'
-    tex = N.new('ShaderNodeTexImage'); tex.image = img
-    N.active = tex
-    liens_bsdf = None
-    if sortie_noeud is not None:
-        # cuisson en « émission » d'une sortie quelconque
-        em = N.new('ShaderNodeEmission')
-        Lk.new(sortie_noeud, em.inputs[0])
-        Lk.new(em.outputs[0], out.inputs[0])
-        bpy.ops.object.bake(type='EMIT')
-        Lk.new(bsdf.outputs[0], out.inputs[0])
-        N.remove(em)
-    else:
-        sc.render.bake.use_pass_direct = False
-        sc.render.bake.use_pass_indirect = False
-        sc.render.bake.use_pass_color = True
-        bpy.ops.object.bake(type=type_cuisson)
-    img.filepath_raw = os.path.join(sortie, nom + '.jpg')
-    img.file_format = 'JPEG'
-    sc.render.image_settings.quality = 88
-    img.save()
-    N.remove(tex)
-
-bpy.context.view_layer.objects.active = pl
-pl.select_set(True)
-cuire('bois-couleur', None, rampe.outputs[0], couleur=True)
-cuire('bois-rugosite', None, rug.outputs[0])
-cuire('bois-relief', 'NORMAL')
 print('MODELES OK', sortie)

@@ -191,3 +191,5 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 800; margin: 0; letter-spac
 .reglages .ligne .champ { flex: 1; min-width: 120px; }
 .score .nom { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
 @media (max-width: 640px) { .sac { padding: 6px 8px; font-size: 0.68rem; } .sac b { font-size: 1rem; } .hud-haut { gap: 6px; } .hud-haut .btn.icone { width: 2.3em; height: 2.3em; } }
+/* vignettage léger, comme une photo */
+.jeu .toile::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.38) 100%); }
