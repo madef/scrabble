@@ -6,9 +6,12 @@
 //   POST /api/parties/ID/rejoindre       { nom }            → { jeton, partie }      (deuxième joueur)
 //   GET  /api/parties/ID?jeton=…&version=N                  → { partie } ou { inchange: true }
 //   POST /api/parties/ID/coup            { jeton, coup }    → { partie }
+//   GET  /api/parties/cle-notifications                     → { cle }      (clé publique pour s'abonner)
+//   POST /api/parties/ID/abonner         { jeton, abonnement } : être prévenu quand c'est son tour
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import { clePublique, envoyer, abonnementValide } from './push.mjs';
 import { nouvellePartie, jouerCoup, verifierPose, Dictionnaire, Lexique, reglesParDefaut, graineAleatoire } from './moteur.mjs';
 
 const DOSSIER = join(process.env.DONNEES ?? '/donnees', 'parties');
@@ -64,9 +67,28 @@ function vue(salle, moi) {
   return { partie: p, version: salle.partie.historique.length + (salle.jetons[1] ? 1000 : 0), complet: Boolean(salle.jetons[1]) };
 }
 
+const ORIGINE = (process.env.ORIGINE ?? 'https://lettre.deflotte.fr').replace(/\/+$/, '');
+
+/** Prévient un joueur (toutes ses notifications abonnées), sans faire attendre la réponse au coup. */
+function prevenir(id, salle, joueur, titre, corps) {
+  const abos = salle.abonnements?.[joueur] ?? [];
+  if (!abos.length) return;
+  const message = { titre, corps, url: `${ORIGINE}/?partie=${id}`, partie: id };
+  void Promise.all(abos.map((a) => envoyer(a, message))).then((res) => {
+    if (!res.includes('perime')) return;
+    // abonnements résiliés par le navigateur : on les oublie
+    const actuelle = lire(id);
+    if (!actuelle?.abonnements?.[joueur]) return;
+    const perimes = new Set(abos.filter((_, i) => res[i] === 'perime').map((a) => a.endpoint));
+    actuelle.abonnements[joueur] = actuelle.abonnements[joueur].filter((a) => !perimes.has(a.endpoint));
+    ecrire(id, actuelle);
+  });
+}
+
 /** Traite une requête /api/parties… ; rend [code, corps] ou null si la route n'est pas la nôtre. */
 export async function routeParties(req, url, lireCorps, ajustements) {
-  const m = url.pathname.match(/^\/api\/parties(?:\/([a-z0-9]+))?(?:\/(rejoindre|coup))?$/);
+  if (url.pathname === '/api/parties/cle-notifications') return [200, { cle: clePublique() }];
+  const m = url.pathname.match(/^\/api\/parties(?:\/([a-z0-9]+))?(?:\/(rejoindre|coup|abonner))?$/);
   if (!m) return null;
   const [, id, action] = m;
 
@@ -93,6 +115,7 @@ export async function routeParties(req, url, lireCorps, ajustements) {
     salle.jetons[1] = empreinte(jeton).toString('hex');
     salle.partie.joueurs[1].nom = nomPropre(c.nom);
     ecrire(id, salle);
+    prevenir(id, salle, 0, 'Lettre', `${salle.partie.joueurs[1].nom} a rejoint ta partie.${salle.partie.tour === 0 ? ' À toi de jouer !' : ''}`);
     return [200, { jeton, ...vue(salle, 1) }];
   }
 
@@ -129,7 +152,31 @@ export async function routeParties(req, url, lireCorps, ajustements) {
       return [400, { erreur: e instanceof Error ? e.message : String(e) }];
     }
     ecrire(id, salle);
+    {
+      const np = salle.partie;
+      const nom = np.joueurs[moi].nom;
+      const quoi = coup.type === 'pose' ? `a joué ${coup.mots[0]?.mot ?? ''} (${coup.points} pts)` : coup.type === 'echange' ? 'a échangé des lettres' : 'a passé son tour';
+      const autre = 1 - moi;
+      if (np.terminee) prevenir(id, salle, autre, 'Lettre : partie terminée', `${nom} ${quoi}. Score final : ${np.joueurs[autre].score} à ${np.joueurs[moi].score}.`);
+      else if (np.tour === autre) prevenir(id, salle, autre, 'Lettre : à toi de jouer', `${nom} ${quoi}.`);
+    }
     return [200, vue(salle, moi)];
+  }
+
+  if (action === 'abonner' && req.method === 'POST') {
+    const c = await lireCorps(req);
+    const moi = joueurDe(salle, c.jeton);
+    if (moi < 0) return [403, { erreur: 'jeton invalide' }];
+    salle.abonnements ??= [[], []];
+    if (c.abonnement === null) salle.abonnements[moi] = salle.abonnements[moi].filter((a) => a.endpoint !== c.endpoint);
+    else {
+      if (!abonnementValide(c.abonnement)) return [400, { erreur: 'abonnement invalide' }];
+      const a = { endpoint: c.abonnement.endpoint, keys: { p256dh: c.abonnement.keys.p256dh, auth: c.abonnement.keys.auth } };
+      // au plus 3 appareils par joueur ; le même appareil remplace son ancien abonnement
+      salle.abonnements[moi] = [...salle.abonnements[moi].filter((x) => x.endpoint !== a.endpoint), a].slice(-3);
+    }
+    ecrire(id, salle);
+    return [200, { abonne: salle.abonnements[moi].length > 0 }];
   }
   return [405, { erreur: 'méthode non prévue' }];
 }

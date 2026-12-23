@@ -59,3 +59,11 @@ tunnel `bud`. Ligne de la liste blanche de bud-admin (`/etc/bud-admin/services.c
     lettre|/srv/prod/apps/lettre|main|lettre|-|--project-directory . -f compose.bud.yaml|-
 
 Lien d'administration sans courriel : `docker exec lettre-api node lien.mjs`.
+
+## Notifications « à toi de jouer »
+
+Web Push sans dépendance (`serveur/push.mjs` : VAPID + chiffrement aes128gcm ; clés créées au premier démarrage dans
+`/donnees/vapid.json`). Le navigateur s'abonne par la cloche de la partie (`src/ui/notifications.ts`, `public/sw.js`),
+l'abonnement est attaché à la place du joueur (`POST /api/parties/ID/abonner`). Le serveur prévient l'autre joueur à
+chaque coup et quand le second joueur arrive. iPhone : seulement si le jeu est sur l'écran d'accueil (`manifest.webmanifest`).
+Jeu resté ouvert : son, vibration et titre de l'onglet.

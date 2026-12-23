@@ -9,6 +9,7 @@ import { chargerCorrections, corriger, definition } from './ui/corrections';
 import { ecranAdmin } from './ui/admin';
 import { ouvrirRevue } from './ui/revue';
 import * as enligne from './ui/enligne';
+import * as notifs from './ui/notifications';
 import { graineAleatoire } from './moteur/hasard';
 import { valeurLettre } from './moteur/regles';
 import type { Coup, Partie, Pose } from './moteur/types';
@@ -209,6 +210,7 @@ async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart
   const btnIndice = bouton('indice', icones.indice, 'Indice', () => void ouvrirIdees(), 'Des idées de mots');
   const barre = h('div', { class: 'barre' }, btnRappeler, btnMelanger, btnEchanger, btnPasser, debutant ? btnIndice : null, boutonJouer);
   const panneauIdees = h('div', { class: 'idees', hidden: true });
+  const btnCloche = h('button', { class: 'btn icone cloche', title: 'Me prévenir quand c’est mon tour', 'aria-label': 'Notifications', onclick: () => reglerNotifs() }, '🔔');
   const chevalet2d = h('div', { class: 'chevalet2d', hidden: true });
   const bulle = h('div', { class: 'bulle-plateau', hidden: true });
   const ecran = h('div', { class: 'jeu' },
@@ -218,6 +220,7 @@ async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart
       scoreH, scoreO, h('div', { class: 'espace' }), sac,
       h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => { localStorage.setItem('lettre.vue', vue!.basculerVue() ? 'dessus' : '3d'); rendreChevalet2d(); majMarges(); } }),
       salle ? h('button', { class: 'btn icone', title: 'Lien de la partie', 'aria-label': 'Lien de la partie', onclick: () => partager() }, '🔗') : null,
+      salle ? btnCloche : null,
       h('button', { class: 'btn icone', title: 'Journal des coups', html: icones.journal, onclick: () => (journal.hidden = !journal.hidden) }),
     ),
     message, journal, panneauIdees, bulle,
@@ -257,6 +260,14 @@ async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart
   chargement.classList.add('fini');
   setTimeout(() => chargement.remove(), 600);
   consigne();
+  if (salle) {
+    majCloche();
+    if (notifs.etat(salle) === 'possible' && !sessionStorage.getItem(`lettre.notif-vue.${salle.id}`)) {
+      sessionStorage.setItem(`lettre.notif-vue.${salle.id}`, '1');
+      if (completDepart) reglerNotifs(); // le créateur voit d'abord son lien à partager
+      else partager();
+    }
+  }
   if (partie.tour !== humain && !partie.terminee) void tourAdverse();
   else if (salle && !complet) void surveillerArrivee();
   else if (partie.terminee) finDePartie();
@@ -669,6 +680,45 @@ async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart
     return salle ? attendreAdversaire() : jouerOrdinateur();
   }
 
+  // ------------------------------------------------------------ être prévenu quand c'est son tour
+  function majCloche() {
+    if (!salle) return;
+    const e = notifs.etat(salle);
+    btnCloche.classList.toggle('active', e === 'active');
+    btnCloche.textContent = e === 'active' ? '🔔' : '🔕';
+  }
+  async function activerNotifs(retour?: HTMLElement) {
+    if (!salle) return;
+    try {
+      const e = await notifs.activer(salle);
+      if (retour) retour.textContent = e === 'active' ? 'C’est activé : tu recevras une notification quand ce sera ton tour.'
+        : e === 'refusee' ? 'Les notifications sont bloquées pour ce site dans ton navigateur. Autorise-les dans ses réglages, puis réessaie.'
+        : 'Les notifications n’ont pas été autorisées.';
+    } catch (err) {
+      if (retour) retour.textContent = `Impossible d’activer les notifications : ${err instanceof Error ? err.message : err}`;
+    }
+    majCloche();
+  }
+  function reglerNotifs() {
+    if (!salle) return;
+    const e = notifs.etat(salle);
+    const texte = h('p', {},
+      e === 'active' ? 'Les notifications sont activées pour cette partie sur cet appareil : tu seras prévenu quand ce sera ton tour, même si le jeu est fermé.'
+      : e === 'refusee' ? 'Les notifications sont bloquées pour ce site dans ton navigateur. Autorise-les dans ses réglages, puis reviens ici.'
+      : e === 'indisponible' ? (notifs.iosNonInstalle()
+          ? 'Sur iPhone, les notifications ne marchent que si le jeu est sur l’écran d’accueil : touche Partager, puis « Sur l’écran d’accueil », ouvre le jeu depuis cette icône et reviens ici.'
+          : 'Ce navigateur ne sait pas afficher de notifications.')
+      : 'Veux-tu recevoir une notification quand ce sera ton tour, même si le jeu est fermé ?');
+    const f = fenetre(h('div', {},
+      h('h2', {}, 'Me prévenir'),
+      texte,
+      h('div', { class: 'ligne-boutons' },
+        h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer'),
+        e === 'possible' ? h('button', { class: 'btn principal', onclick: (ev: Event) => { (ev.target as HTMLButtonElement).disabled = true; void activerNotifs(texte); } }, 'Me prévenir') : '',
+      ),
+    ));
+  }
+
   /** Lien à envoyer à l'autre joueur. */
   function partager() {
     if (!salle) return;
@@ -688,6 +738,10 @@ async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart
         navigator.share ? h('button', { class: 'btn principal', onclick: () => void navigator.share({ title: 'Lettre', text: 'Une partie de Lettre ?', url: lien }).catch(() => {}) }, 'Envoyer…') : '',
         h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer'),
       ),
+      notifs.etat(salle) === 'possible'
+        ? h('p', { class: 'note', style: { marginTop: '12px' } }, 'Pour savoir quand l’autre a joué : ',
+            h('button', { class: 'lien', onclick: () => { f.fermer(); reglerNotifs(); } }, 'me prévenir par une notification'))
+        : '',
     ));
   }
 
@@ -755,7 +809,10 @@ async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart
         enligne.garderSalle(salle, { finie: true });
         break;
       }
-      if (partie.tour === humain) break;
+      if (partie.tour === humain) {
+        notifs.signalerMonTour();
+        break;
+      }
       afficherAttente(); // toujours à lui (il vient seulement d'arriver, par exemple)
     }
     if (!ecranActif) return;

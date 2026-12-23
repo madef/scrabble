@@ -1,0 +1,14 @@
+{
+  "name": "Lettre",
+  "short_name": "Lettre",
+  "description": "Jeu de mots croisés, contre l'ordinateur ou à deux.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0807",
+  "theme_color": "#1a1f1d",
+  "lang": "fr",
+  "icons": [
+    { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

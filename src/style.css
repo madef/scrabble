@@ -358,3 +358,4 @@ a.btn { text-decoration: none; color: inherit; }
 .option-revue.actif { border-color: #4fc8ff; background: rgba(79, 200, 255, 0.1); }
 .liste-parties li.cliquable { cursor: pointer; }
 .liste-parties li.cliquable:hover { background: rgba(241, 232, 212, 0.05); }
+.btn.cloche.active { border-color: var(--or); box-shadow: 0 0 0 2px rgba(226, 194, 122, 0.2); }
