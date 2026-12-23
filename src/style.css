@@ -292,3 +292,17 @@ a.btn { text-decoration: none; color: inherit; }
   .barre .btn.principal { min-width: 5.2em; padding: 0.6em 0.8em; }
   .barre .btn svg { width: 1.05em; height: 1.05em; }
 }
+
+/* bandeau repliable */
+.message { pointer-events: auto; }
+.titre-bandeau { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; }
+.fermer-bandeau { font-size: 1.1rem; line-height: 1; width: 1.6em; height: 1.6em; border-radius: 50%; color: var(--doux); background: rgba(255, 255, 255, 0.06); margin-right: -8px; }
+.message.replie { padding: 5px 14px; cursor: pointer; }
+.message.replie > span, .message.replie .fermer-bandeau { display: none; }
+.message.replie strong { font-size: 0.92rem; }
+.message.replie .titre-bandeau::after { content: '⌄'; color: var(--doux); font-size: 0.9rem; margin-top: -4px; }
+@media (max-width: 640px) {
+  .message { max-width: calc(100% - 24px); padding: 6px 12px 7px; }
+  .message strong { font-size: 0.95rem; }
+  .message span { font-size: 0.78rem; }
+}

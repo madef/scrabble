@@ -180,6 +180,7 @@ async function ouvrirPartie(depart: Partie) {
   app.append(ecran);
 
   let verifSeq = 0;
+  let bandeauReplie = localStorage.getItem('lettre.bandeau-replie') === '1';
   let dernierOrdi: Array<Node | string> = []; // ce que l'ordinateur vient de faire, rappelé dans le bandeau
   let coupPret: Extract<Coup, { type: 'pose' }> | null = null;
   vue = new Vue3D(toile, {
@@ -193,7 +194,7 @@ async function ouvrirPartie(depart: Partie) {
   const majMarges = () => {
     if (!vue) return;
     const hEcran = ecran.clientHeight;
-    vue.marges = { haut: hudHaut.getBoundingClientRect().bottom + 6, bas: hEcran - barre.getBoundingClientRect().top + 6 };
+    vue.marges = { haut: hudHaut.getBoundingClientRect().bottom + 40, bas: hEcran - barre.getBoundingClientRect().top + 6 };
     vue.cadrer();
   };
   new ResizeObserver(majMarges).observe(ecran);
@@ -268,19 +269,31 @@ async function ouvrirPartie(depart: Partie) {
   }
 
   /** Bandeau du haut : à qui c'est le tour, en gros, et ce qu'il se passe, en dessous. */
+  /** Bandeau : peut être replié (préférence gardée) ; replié, il ne montre que le titre, touché il se déplie. */
+  function replier(oui: boolean) {
+    bandeauReplie = oui;
+    localStorage.setItem('lettre.bandeau-replie', oui ? '1' : '0');
+    message.classList.toggle('replie', oui);
+  }
+  message.addEventListener('click', (e) => {
+    if (bandeauReplie && !(e.target as HTMLElement).closest('a,button')) replier(false);
+  });
   function annonce(qui: 'toi' | 'ordi' | 'fin', titre: string, ...detail: Array<Node | string>) {
-    message.className = `message ${qui}`;
-    message.replaceChildren(h('strong', {}, titre), detail.length ? h('span', {}, ...detail) : '');
+    message.className = `message ${qui}${bandeauReplie ? ' replie' : ''}`;
+    const fermer = h('button', { class: 'fermer-bandeau', 'aria-label': 'Replier', title: 'Replier', onclick: (e: Event) => { e.stopPropagation(); replier(true); } }, '×');
+    message.replaceChildren(h('div', { class: 'titre-bandeau' }, h('strong', {}, titre), fermer), detail.length ? h('span', {}, ...detail) : '');
   }
 
   function consigne() {
     if (partie.terminee) return;
     if (partie.tour !== humain) return;
     const premier = partie.grille.every((l) => l.every((c) => !c));
+    // la consigne ne sert qu'au tout début : après un premier mot posé, on ne la répète plus
+    const aDejaJoue = localStorage.getItem('lettre.a-joue') === '1';
     annonce('toi', 'À toi de jouer', ...dernierOrdi, dernierOrdi.length ? ' ' : '',
       premier
-        ? 'Glisse des lettres de ton chevalet (en bas) sur le plateau, en passant par l’étoile du centre.'
-        : 'Glisse des lettres de ton chevalet (en bas) sur le plateau pour former un mot.');
+        ? 'Glisse des lettres de ton chevalet sur le plateau, en passant par l’étoile du centre.'
+        : aDejaJoue ? '' : 'Glisse des lettres de ton chevalet sur le plateau pour former un mot.');
   }
 
   function etatJouer(texte: string, actif: boolean, erreur = false) {
@@ -472,6 +485,7 @@ async function ouvrirPartie(depart: Partie) {
     coupPret = null;
     etatJouer('Jouer', false);
     await appliquer(coup);
+    localStorage.setItem('lettre.a-joue', '1');
     dessiner(true, ordre);
     if (partie.terminee) return finDePartie();
     await jouerOrdinateur();

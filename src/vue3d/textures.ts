@@ -70,9 +70,9 @@ export function atlasTuiles(valeur: (l: string) => number, leger: boolean, aniso
         g.fillText(lettre, x0 + T * 0.47, y0 + T * 0.72);
       }
       if (val > 0) {
-        g.font = `700 ${T * 0.2}px ${POLICE_UI}`;
+        g.font = `700 ${T * 0.24}px ${POLICE_UI}`;
         g.textAlign = 'right';
-        g.fillText(String(val), x0 + T * 0.89, y0 + T * 0.88);
+        g.fillText(String(val), x0 + T * 0.9, y0 + T * 0.9);
       }
     }
   };
@@ -169,10 +169,10 @@ export function texturePlateau(regles: Regles, anisotropie = 8, leger = false) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const lignes = info.nom.split('\n');
-        ctx.font = `700 ${pc * (lignes[0].length > 4 ? 0.155 : 0.2)}px ${POLICE_UI}`;
-        ctx.fillText(lignes[0], x + w / 2, y + w * 0.32);
-        ctx.font = `800 ${pc * 0.34}px ${POLICE_TUILE}`;
-        ctx.fillText(lignes[1], x + w / 2, y + w * 0.68);
+        ctx.font = `700 ${pc * (lignes[0].length > 4 ? 0.19 : 0.24)}px ${POLICE_UI}`;
+        ctx.fillText(lignes[0], x + w / 2, y + w * 0.28);
+        ctx.font = `800 ${pc * 0.4}px ${POLICE_TUILE}`;
+        ctx.fillText(lignes[1], x + w / 2, y + w * 0.7);
       }
       if (l === regles.depart[0] && col === regles.depart[1]) {
         rosace(ctx, x + w / 2, y + w / 2, w * (b ? 0.1 : 0.32), b ? COULEURS_BONUS[b].texte : '#d9b45f', !!b);

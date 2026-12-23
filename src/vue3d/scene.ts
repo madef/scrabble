@@ -365,7 +365,7 @@ export class Vue3D {
   private inclinaison = 0.32;
   private placerChevalet(n = this.regles.taille) {
     const asp = (this.conteneur.clientWidth || 1) / (this.conteneur.clientHeight || 1);
-    this.ech = asp < 0.9 ? Math.min(2.2, (n + 1.2) / this.longueurChevalet) : 1.35;
+    this.ech = asp < 0.9 ? Math.min(2.2, (n * 0.86) / this.longueurChevalet) : 1.35; // plus près de l'œil : un peu moins large que le plateau
     this.inclinaison = asp < 0.9 ? 0.95 : 0.32;
     this.chevaletGroupe.scale.setScalar(this.ech);
     // devant le plateau, posé sur la nappe
