@@ -1,0 +1,435 @@
+import './style.css';
+import { Vue3D } from './vue3d/scene';
+import { h, bouton, fenetre, icones, tuileMini, attendre } from './ui/dom';
+import { stockage, type Profil } from './ui/stockage';
+import { ecranReglages } from './ui/reglages';
+import * as moteur from './moteur/client';
+import { nouvellePartie, jouerCoup, echangePossible, JOKER } from './moteur/partie';
+import { graineAleatoire } from './moteur/hasard';
+import { valeurLettre } from './moteur/regles';
+import type { Coup, Partie, Pose } from './moteur/types';
+
+const app = document.getElementById('app')!;
+const NIVEAUX = [
+  { n: 1, nom: 'Débutant', desc: 'joue des coups simples' },
+  { n: 2, nom: 'Moyen', desc: 'parmi ses meilleurs coups' },
+  { n: 3, nom: 'Fort', desc: 'le meilleur coup' },
+];
+const nomNiveau = (n?: number) => NIVEAUX.find((x) => x.n === n)?.nom ?? '';
+
+let moteurPret: Promise<void> | null = null;
+function demarrerMoteur() {
+  moteurPret ??= moteur.init();
+  return moteurPret;
+}
+
+// ======================================================================== accueil
+function accueil() {
+  app.replaceChildren();
+  const profil = stockage.profil();
+  const ecran = h('div', { class: 'ecran accueil' });
+  const logo = h('div', { class: 'logo' });
+  [['L', 2, -4], ['E', 1, 2], ['T', 1, -1], ['T', 1, 3], ['R', 1, -2], ['E', 1, 1]].forEach(([l, v, r]) =>
+    logo.append(h('span', { style: { '--r': `${r}deg` } as unknown as Record<string, string> }, String(l), h('small', {}, String(v)))),
+  );
+  ecran.append(logo, h('h1', {}, 'Lettre'));
+
+  if (!profil) {
+    ecran.append(h('p', { class: 'sous-titre' }, 'Un jeu de mots croisés contre l’ordinateur. Tout reste sur cet appareil : ni compte, ni serveur.'));
+    const champ = h('input', { type: 'text', placeholder: 'Ton prénom', maxlength: '24', autocomplete: 'given-name' }) as HTMLInputElement;
+    const valider = () => {
+      const nom = champ.value.trim();
+      if (!nom) return champ.focus();
+      stockage.enregistrerProfil({ nom, creeLe: new Date().toISOString(), niveau: 1 });
+      accueil();
+    };
+    champ.addEventListener('keydown', (e) => e.key === 'Enter' && valider());
+    ecran.append(
+      h('div', { class: 'panneau' },
+        h('h2', {}, 'Bienvenue'),
+        h('div', { class: 'champ' }, h('label', {}, 'Comment t’appelles-tu ?'), champ),
+        h('div', { class: 'ligne-boutons' }, h('button', { class: 'btn principal', onclick: valider }, 'Commencer')),
+      ),
+    );
+    app.append(ecran);
+    setTimeout(() => champ.focus(), 50);
+    return;
+  }
+
+  void demarrerMoteur(); // le dictionnaire se charge pendant qu'on choisit
+  const parties = stockage.parties();
+  const gagnees = parties.filter((p) => resultat(p) > 0).length;
+  const meilleur = parties.reduce((m, p) => Math.max(m, p.joueurs[0].score), 0);
+  ecran.append(h('p', { class: 'sous-titre' }, `Bonjour ${profil.nom} !`));
+
+  const enCours = stockage.partieEnCours();
+  let niveau = profil.niveau;
+  const boutonsNiveau = NIVEAUX.map((x) => {
+    const b = h('button', { class: x.n === niveau ? 'actif' : '', type: 'button' }, h('b', {}, x.nom), h('small', {}, x.desc));
+    b.addEventListener('click', () => {
+      niveau = x.n;
+      boutonsNiveau.forEach((y) => y.classList.toggle('actif', y === b));
+    });
+    return b;
+  });
+  const jeu = h('div', { class: 'panneau' },
+    h('h2', {}, enCours ? 'Partie en cours' : 'Nouvelle partie'),
+    enCours ? h('p', { class: 'note' }, `Contre l’ordinateur (${nomNiveau(enCours.joueurs[1].niveau)}) : ${enCours.joueurs[0].score} à ${enCours.joueurs[1].score}, ${enCours.historique.length} coups joués.`) : null,
+    enCours ? h('div', { class: 'ligne-boutons', style: { marginBottom: '18px' } }, h('button', { class: 'btn principal', onclick: () => ouvrirPartie(enCours) }, 'Reprendre')) : null,
+    h('div', { class: 'champ' }, h('label', {}, enCours ? 'Ou en commencer une autre, contre :' : 'Contre l’ordinateur, niveau :'), h('div', { class: 'niveaux' }, ...boutonsNiveau)),
+    h('div', { class: 'ligne-boutons' },
+      h('button', {
+        class: enCours ? 'btn' : 'btn principal',
+        onclick: () => {
+          if (enCours && !confirm('Abandonner la partie en cours ?')) return;
+          if (enCours) stockage.archiver({ ...enCours, terminee: true, fin: new Date().toISOString() });
+          stockage.enregistrerProfil({ ...profil, niveau });
+          const partie = nouvellePartie(stockage.regles(), [
+            { nom: profil.nom, ordinateur: false },
+            { nom: 'Ordinateur', ordinateur: true, niveau },
+          ], graineAleatoire());
+          ouvrirPartie(partie);
+        },
+      }, 'Nouvelle partie'),
+    ),
+  );
+  ecran.append(jeu);
+
+  if (parties.length) {
+    ecran.append(
+      h('div', { class: 'panneau' },
+        h('h2', {}, 'Mes parties'),
+        h('div', { class: 'stats' },
+          h('div', {}, h('b', {}, String(parties.length)), h('small', {}, 'parties')),
+          h('div', {}, h('b', {}, String(gagnees)), h('small', {}, 'gagnées')),
+          h('div', {}, h('b', {}, String(meilleur)), h('small', {}, 'meilleur score')),
+        ),
+        h('ul', { class: 'liste-parties' },
+          ...parties.slice(0, 30).map((p) => {
+            const r = resultat(p);
+            return h('li', {},
+              h('span', {}, new Date(p.debut).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), ' · ', h('span', { class: 'note' }, nomNiveau(p.joueurs[1].niveau))),
+              h('span', { class: r > 0 ? 'gagne' : r < 0 ? 'perdu' : '' }, `${p.joueurs[0].score} – ${p.joueurs[1].score}`),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+  ecran.append(
+    h('div', { class: 'ligne-boutons', style: { marginTop: '14px' } },
+      h('button', { class: 'lien', onclick: () => ecranReglages(app, accueil) }, 'Réglages du jeu'),
+      h('button', {
+        class: 'lien',
+        onclick: () => {
+          if (confirm('Effacer ton profil et toutes tes parties de cet appareil ?')) {
+            stockage.oublierProfil();
+            accueil();
+          }
+        },
+      }, `Je ne suis pas ${profil.nom}`),
+    ),
+  );
+  app.append(ecran);
+}
+
+function resultat(p: Partie) {
+  return p.joueurs[0].score - p.joueurs[1].score;
+}
+
+// ======================================================================== jeu
+let vue: Vue3D | null = null;
+
+async function ouvrirPartie(depart: Partie) {
+  app.replaceChildren();
+  let partie = depart;
+  const humain = partie.joueurs.findIndex((j) => !j.ordinateur);
+  const ordi = 1 - humain;
+
+  const toile = h('div', { class: 'toile' });
+  const chargement = h('div', { class: 'chargement' }, 'Installation du plateau…');
+  const scoreH = h('div', { class: 'score' });
+  const scoreO = h('div', { class: 'score' });
+  const sac = h('div', { class: 'sac' });
+  const message = h('div', { class: 'message' });
+  const journal = h('div', { class: 'journal', hidden: true });
+  const boutonJouer = h('button', { class: 'btn principal', disabled: true, onclick: () => void jouerHumain() }) as HTMLButtonElement;
+  const btnEchanger = bouton('', icones.echanger, 'Échanger', () => echanger());
+  const btnPasser = bouton('', icones.passer, 'Passer', () => passer());
+  const btnRappeler = bouton('', icones.rappeler, 'Reprendre', () => vue!.rappeler(), 'Reprendre les lettres posées');
+  const btnMelanger = bouton('', icones.melanger, 'Mélanger', () => vue!.melanger());
+  const barre = h('div', { class: 'barre' }, btnRappeler, btnMelanger, btnEchanger, btnPasser, boutonJouer);
+  const ecran = h('div', { class: 'jeu' },
+    toile,
+    h('div', { class: 'hud-haut' },
+      h('button', { class: 'btn icone', title: 'Accueil', 'aria-label': 'Accueil', html: icones.menu, onclick: () => { vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }),
+      scoreH, scoreO, h('div', { class: 'espace' }), sac,
+      h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => vue!.basculerVue() }),
+      h('button', { class: 'btn icone', title: 'Journal des coups', html: icones.journal, onclick: () => (journal.hidden = !journal.hidden) }),
+    ),
+    message, journal,
+    h('div', { class: 'hud-bas' }, barre),
+    chargement,
+  );
+  app.append(ecran);
+
+  let verifSeq = 0;
+  let coupPret: Extract<Coup, { type: 'pose' }> | null = null;
+  vue = new Vue3D(toile, {
+    posesChangees: (poses) => void apercu(poses),
+    demanderJoker: choisirJoker,
+  });
+  await Promise.all([vue.charger(), document.fonts.ready, demarrerMoteur()]);
+  vue.construirePlateau(partie.regles);
+  const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
+  const majMarges = () => {
+    if (!vue) return;
+    const hEcran = ecran.clientHeight;
+    vue.marges = { haut: hudHaut.getBoundingClientRect().bottom + 6, bas: hEcran - barre.getBoundingClientRect().top + 6 };
+    vue.cadrer();
+  };
+  new ResizeObserver(majMarges).observe(ecran);
+  majMarges();
+  dessiner(true);
+  chargement.classList.add('fini');
+  setTimeout(() => chargement.remove(), 600);
+  if (partie.joueurs[partie.tour].ordinateur && !partie.terminee) void jouerOrdinateur();
+  else if (partie.terminee) finDePartie();
+
+  function dernieresCases(): Array<[number, number]> {
+    const t = partie.historique[partie.historique.length - 1];
+    return t && t.coup.type === 'pose' ? t.coup.poses.map((p) => [p.ligne, p.colonne] as [number, number]) : [];
+  }
+
+  function dessiner(chevaletAussi: boolean, ordreGarde?: string[]) {
+    const v = vue!;
+    v.afficherGrille(partie.grille, dernieresCases());
+    if (chevaletAussi) {
+      let lettres = partie.joueurs[humain].chevalet.slice();
+      if (ordreGarde) {
+        // on garde l'ordre choisi par le joueur pour les lettres restées, les nouvelles à la fin
+        const reste = lettres.slice();
+        const debut: string[] = [];
+        for (const l of ordreGarde) {
+          const i = reste.indexOf(l);
+          if (i >= 0) { debut.push(l); reste.splice(i, 1); }
+        }
+        lettres = [...debut, ...reste];
+      }
+      v.afficherChevalet(lettres);
+    }
+    const dernier = (j: number) => {
+      for (let i = partie.historique.length - 1; i >= 0; i--) {
+        const t = partie.historique[i];
+        if (t.joueur === j) return t.coup.type === 'pose' ? t.coup.points : null;
+      }
+      return null;
+    };
+    const carte = (el: HTMLElement, j: number, nom: string) => {
+      const d = dernier(j);
+      el.className = `score${partie.tour === j && !partie.terminee ? ' actif' : ''}`;
+      el.replaceChildren(
+        h('div', { class: 'nom' }, h('span', { class: 'point-trait' }), nom),
+        h('div', { class: 'pts' }, String(partie.joueurs[j].score), d ? h('small', {}, `+${d}`) : null),
+      );
+    };
+    carte(scoreH, humain, partie.joueurs[humain].nom);
+    carte(scoreO, ordi, innerWidth < 640 ? 'Ordinateur' : `Ordinateur · ${nomNiveau(partie.joueurs[ordi].niveau)}`);
+    sac.replaceChildren(h('b', {}, String(partie.sac.length)), 'dans le sac');
+    btnEchanger.disabled = !echangePossible(partie) || partie.tour !== humain;
+    btnPasser.disabled = partie.tour !== humain || partie.terminee;
+    remplirJournal();
+  }
+
+  function remplirJournal() {
+    const ol = h('ol', {});
+    partie.historique.forEach((t, i) => {
+      const qui = partie.joueurs[t.joueur].ordinateur ? '🖥' : '✍';
+      const c = t.coup;
+      const texte = c.type === 'pose' ? c.mots.map((m) => m.mot).join(', ') : c.type === 'echange' ? `échange (${c.lettres.length})` : 'passe';
+      ol.prepend(h('li', { title: `Coup ${i + 1}` }, h('span', { class: 'qui' }, qui), h('span', { class: c.type === 'pose' ? 'mot' : 'note' }, texte), h('span', { class: 'pt' }, c.type === 'pose' ? String(c.points) : '')));
+    });
+    journal.replaceChildren(h('h3', {}, 'Journal'), partie.historique.length ? ol : h('p', { class: 'note' }, 'Aucun coup pour l’instant.'));
+  }
+
+  function etatJouer(texte: string, actif: boolean, erreur = false) {
+    boutonJouer.disabled = !actif;
+    boutonJouer.classList.toggle('erreur', erreur);
+    boutonJouer.innerHTML = `${actif ? icones.jouer : ''}<span>${texte}</span>`;
+  }
+  etatJouer('Jouer', false);
+
+  async function apercu(poses: Pose[]) {
+    const seq = ++verifSeq;
+    coupPret = null;
+    if (partie.tour !== humain || partie.terminee) return etatJouer('Jouer', false);
+    if (!poses.length) return etatJouer('Jouer', false);
+    const v = await moteur.verifier(partie, poses);
+    if (seq !== verifSeq) return;
+    if (v.ok) {
+      coupPret = v.coup;
+      etatJouer(`Jouer · ${v.coup.points}`, true);
+      message.innerHTML = '';
+      message.append(h('span', {}, v.coup.mots.map((m) => m.mot).join(' + '), ' → ', h('b', {}, `${v.coup.points} pts`), v.coup.primeTout ? ' (toutes les lettres !)' : ''));
+    } else {
+      etatJouer(v.motsInconnus?.length ? 'Mot inconnu' : 'Pose invalide', false, true);
+      message.textContent = v.motsInconnus?.length ? `Pas dans le dictionnaire : ${v.motsInconnus.join(', ')}` : v.erreur;
+    }
+  }
+
+  async function appliquer(coup: Coup) {
+    partie = jouerCoup(partie, coup);
+    stockage.enregistrerPartieEnCours(partie.terminee ? null : partie);
+    if (partie.terminee) stockage.archiver(partie);
+  }
+
+  async function jouerHumain() {
+    if (!coupPret || partie.tour !== humain) return;
+    const ordre = vue!.ordreChevalet();
+    const coup = coupPret;
+    coupPret = null;
+    etatJouer('Jouer', false);
+    await appliquer(coup);
+    message.replaceChildren(h('span', {}, 'Tu joues ', h('b', {}, coup.mots[0]?.mot ?? ''), ` : ${coup.points} pts`));
+    dessiner(true, ordre);
+    if (partie.terminee) return finDePartie();
+    await jouerOrdinateur();
+  }
+
+  async function jouerOrdinateur() {
+    const v = vue!;
+    v.verrouille = true;
+    barre.style.opacity = '0.6';
+    message.replaceChildren(h('span', {}, 'L’ordinateur réfléchit'), h('span', { class: 'reflexion' }, h('i'), h('i'), h('i')));
+    const debut = performance.now();
+    const coup = await moteur.coupOrdinateur(partie, partie.joueurs[ordi].niveau);
+    await attendre(Math.max(0, 900 - (performance.now() - debut)));
+    if (coup.type === 'pose') await v.animerPoseAdverse(coup.poses);
+    const ordre = v.ordreChevalet();
+    const posesEnCours = v.poses();
+    await appliquer(coup);
+    if (coup.type === 'pose') message.replaceChildren(h('span', {}, 'L’ordinateur joue ', h('b', {}, coup.mots.map((m) => m.mot).join(', ')), ` : ${coup.points} pts`));
+    else if (coup.type === 'echange') message.textContent = `L’ordinateur échange ${coup.lettres.length} lettre${coup.lettres.length > 1 ? 's' : ''}.`;
+    else message.textContent = 'L’ordinateur passe son tour.';
+    dessiner(true, [...ordre, ...posesEnCours.map((p) => (p.joker ? JOKER : p.lettre))]);
+    v.verrouille = false;
+    barre.style.opacity = '';
+    if (partie.terminee) finDePartie();
+  }
+
+  function echanger() {
+    if (!echangePossible(partie)) return;
+    const lettres = vue!.ordreChevalet().concat(vue!.poses().map((p) => (p.joker ? JOKER : p.lettre)));
+    const choisies = new Set<number>();
+    const rang = h('div', { class: 'rang-tuiles' });
+    const ok = h('button', { class: 'btn principal', disabled: true }, 'Échanger') as HTMLButtonElement;
+    lettres.forEach((l, i) => {
+      const t = tuileMini(l, l === JOKER ? 0 : valeurLettre(partie.regles, l));
+      t.addEventListener('click', () => {
+        if (choisies.has(i)) choisies.delete(i);
+        else choisies.add(i);
+        t.classList.toggle('choisie', choisies.has(i));
+        ok.disabled = !choisies.size;
+        ok.textContent = choisies.size ? `Échanger ${choisies.size} lettre${choisies.size > 1 ? 's' : ''}` : 'Échanger';
+      });
+      rang.append(t);
+    });
+    const f = fenetre(h('div', {},
+      h('h2', {}, 'Échanger des lettres'),
+      h('p', {}, 'Choisis les lettres à remettre dans le sac. Tu passes ton tour.'),
+      rang,
+      h('div', { class: 'ligne-boutons' }, h('button', { class: 'btn', onclick: () => f.fermer() }, 'Annuler'), ok),
+    ));
+    ok.addEventListener('click', async () => {
+      f.fermer();
+      const garde = lettres.filter((_, i) => !choisies.has(i));
+      await appliquer({ type: 'echange', lettres: [...choisies].map((i) => lettres[i]) });
+      message.textContent = `Tu échanges ${choisies.size} lettre${choisies.size > 1 ? 's' : ''}.`;
+      dessiner(true, garde);
+      if (partie.terminee) return finDePartie();
+      await jouerOrdinateur();
+    });
+  }
+
+  function passer() {
+    const f = fenetre(h('div', {},
+      h('h2', {}, 'Passer ton tour ?'),
+      h('p', {}, `La partie s’arrête après ${partie.regles.passesFin} tours passés ou échangés de suite.`),
+      h('div', { class: 'ligne-boutons' },
+        h('button', { class: 'btn', onclick: () => f.fermer() }, 'Annuler'),
+        h('button', {
+          class: 'btn principal',
+          onclick: async () => {
+            f.fermer();
+            const ordre = vue!.ordreChevalet().concat(vue!.poses().map((p) => (p.joker ? JOKER : p.lettre)));
+            await appliquer({ type: 'passe' });
+            message.textContent = 'Tu passes ton tour.';
+            dessiner(true, ordre);
+            if (partie.terminee) return finDePartie();
+            await jouerOrdinateur();
+          },
+        }, 'Passer'),
+      ),
+    ));
+  }
+
+  function finDePartie() {
+    dessiner(false);
+    const r = resultat(partie);
+    const aj = partie.ajustementsFin ?? [0, 0];
+    const f = fenetre(h('div', { class: 'resultat-fin' },
+      h('h2', {}, r > 0 ? 'Victoire !' : r < 0 ? 'L’ordinateur gagne' : 'Égalité'),
+      h('div', { class: 'grand' }, `${partie.joueurs[humain].score} – ${partie.joueurs[ordi].score}`),
+      h('table', {},
+        h('tr', {}, h('td', {}, 'Coups joués'), h('td', {}, String(partie.historique.length))),
+        h('tr', {}, h('td', {}, 'Ton meilleur coup'), h('td', {}, meilleurCoup(humain))),
+        h('tr', {}, h('td', {}, 'Lettres restantes (toi / ordi)'), h('td', {}, `${aj[humain] >= 0 ? '+' : ''}${aj[humain]} / ${aj[ordi] >= 0 ? '+' : ''}${aj[ordi]}`)),
+      ),
+      h('div', { class: 'ligne-boutons' },
+        h('button', { class: 'btn', onclick: () => { f.fermer(); } }, 'Voir le plateau'),
+        h('button', { class: 'btn principal', onclick: () => { f.fermer(); vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }, 'Accueil'),
+      ),
+    ));
+  }
+
+  function meilleurCoup(j: number) {
+    let best: Extract<Coup, { type: 'pose' }> | null = null;
+    for (const t of partie.historique) if (t.joueur === j && t.coup.type === 'pose' && (!best || t.coup.points > best.points)) best = t.coup;
+    return best ? `${best.mots[0]?.mot} (${best.points})` : '—';
+  }
+}
+
+function choisirJoker(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const grille = h('div', { class: 'alphabet' });
+    let fini = false;
+    const f = fenetre(h('div', {}, h('h2', {}, 'Lettre blanche'), h('p', {}, 'Quelle lettre doit-elle remplacer ?'), grille, h('div', { class: 'ligne-boutons' }, h('button', { class: 'btn', onclick: () => { fini = true; f.fermer(); resolve(null); } }, 'Annuler'))), false);
+    for (const l of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      const t = tuileMini(l);
+      t.addEventListener('click', () => {
+        if (fini) return;
+        fini = true;
+        f.fermer();
+        resolve(l);
+      });
+      grille.append(t);
+    }
+  });
+}
+
+// ======================================================================== départ
+const params = new URLSearchParams(location.search);
+if (params.has('maquette')) void maquette(Number(params.get('maquette')) || 0);
+else accueil();
+
+/** Pour les maquettes et les essais : une partie avancée de n coups (joués par l'ordinateur des deux côtés). */
+async function maquette(coups: number) {
+  if (!stockage.profil()) stockage.enregistrerProfil({ nom: 'Maxence', creeLe: new Date().toISOString(), niveau: 2 });
+  await demarrerMoteur();
+  let p = nouvellePartie(stockage.regles(), [{ nom: stockage.profil()!.nom, ordinateur: false }, { nom: 'Ordinateur', ordinateur: true, niveau: 2 }], 20261223);
+  for (let i = 0; i < coups && !p.terminee; i++) p = jouerCoup(p, await moteur.coupOrdinateur(p, 3));
+  if (p.tour !== 0 && !p.terminee) p = jouerCoup(p, await moteur.coupOrdinateur(p, 3));
+  await ouvrirPartie(p);
+}
+
+export type { Profil };

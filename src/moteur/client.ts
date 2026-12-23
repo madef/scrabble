@@ -1,0 +1,89 @@
+// API côté page du moteur : tout passe par un Web Worker (le dictionnaire et le générateur n'encombrent pas la page).
+import type { Requete, Reponse, Resultats } from './protocole';
+import type { Coup, Partie, Pose, Verification } from './types';
+
+type SansId<T> = T extends unknown ? Omit<T, 'id'> : never;
+
+let travailleur: Worker | null = null;
+let prochainId = 1;
+const enAttente = new Map<number, { resoudre: (v: unknown) => void; rejeter: (e: Error) => void }>();
+let initialisation: Promise<void> | null = null;
+
+function demarrer(): Worker {
+  if (travailleur) return travailleur;
+  const w = new Worker(new URL('./travailleur.ts', import.meta.url), { type: 'module' });
+  w.onmessage = (ev: MessageEvent<Reponse>) => {
+    const r = ev.data;
+    const attente = enAttente.get(r.id);
+    if (!attente) return;
+    enAttente.delete(r.id);
+    if (r.ok) attente.resoudre(r.resultat);
+    else attente.rejeter(new Error(r.erreur));
+  };
+  w.onerror = (ev) => {
+    const erreur = new Error(`moteur : ${ev.message || 'erreur du worker'}`);
+    for (const a of enAttente.values()) a.rejeter(erreur);
+    enAttente.clear();
+  };
+  travailleur = w;
+  return w;
+}
+
+function envoyer<K extends Requete['type']>(requete: SansId<Extract<Requete, { type: K }>>): Promise<Resultats[K]> {
+  const w = demarrer();
+  const id = prochainId++;
+  return new Promise<Resultats[K]>((resoudre, rejeter) => {
+    enAttente.set(id, { resoudre: resoudre as (v: unknown) => void, rejeter });
+    w.postMessage({ ...requete, id });
+  });
+}
+
+/**
+ * Démarre le worker et charge le dictionnaire (à appeler une fois au lancement ; les autres appels l'attendent).
+ * url : adresse de mots.bin, par défaut `${BASE_URL}dico/mots.bin`, résolue par rapport à la page.
+ */
+export function init(url?: string): Promise<void> {
+  if (!initialisation || url) {
+    const adresse = new URL(url ?? `${import.meta.env.BASE_URL}dico/mots.bin`, location.href).href;
+    initialisation = envoyer<'init'>({ type: 'init', url: adresse }).then(() => undefined);
+    initialisation.catch(() => (initialisation = null));
+  }
+  return initialisation;
+}
+
+async function pret(): Promise<void> {
+  await (initialisation ?? init());
+}
+
+/** Vérifie une pose du joueur au trait (règles, dictionnaire, points). */
+export async function verifier(partie: Partie, poses: Pose[]): Promise<Verification> {
+  await pret();
+  return envoyer<'verifier'>({ type: 'verifier', partie, poses });
+}
+
+/** Coup de l'ordinateur pour le joueur au trait (niveau : celui du joueur si absent). Reproductible pour une même partie. */
+export async function coupOrdinateur(partie: Partie, niveau?: number): Promise<Coup> {
+  await pret();
+  return envoyer<'ordinateur'>(niveau === undefined ? { type: 'ordinateur', partie } : { type: 'ordinateur', partie, niveau });
+}
+
+/** Les n meilleurs coups (par points) du joueur au trait. */
+export async function meilleurs(partie: Partie, n: number): Promise<Extract<Coup, { type: 'pose' }>[]> {
+  await pret();
+  return envoyer<'meilleurs'>({ type: 'meilleurs', partie, n });
+}
+
+/** Le mot est-il dans le dictionnaire ? */
+export async function contient(mot: string): Promise<boolean> {
+  await pret();
+  return envoyer<'contient'>({ type: 'contient', mot });
+}
+
+/** Arrête le worker (les promesses en cours sont rejetées). */
+export function arreter(): void {
+  travailleur?.terminate();
+  travailleur = null;
+  initialisation = null;
+  for (const a of enAttente.values()) a.rejeter(new Error('moteur arrêté'));
+  enAttente.clear();
+}

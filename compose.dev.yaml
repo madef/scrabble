@@ -1,0 +1,14 @@
+# Dev de Lettre sur bud (compte dev, Docker rootless), publié par le tunnel de dev (bud-dev) :
+# https://dev-lettre.deflotte.fr -> http://lettre-dev-web:80
+services:
+  web:
+    container_name: lettre-dev-web
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: lettre-dev/web:local
+    restart: unless-stopped
+    networks: [dev-proxy]
+networks:
+  dev-proxy:
+    external: true
