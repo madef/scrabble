@@ -339,3 +339,6 @@ a.btn { text-decoration: none; color: inherit; }
 /* tuile qui suit le doigt : de la taille d'une case du plateau */
 .tuile-volante { width: var(--cote, 28px) !important; transform: translate(-50%, -50%) !important; font-size: calc(var(--cote, 28px) * 0.62) !important; border-radius: 4px; opacity: 0.92; }
 .tuile-volante small { display: none; }
+/* lettre qui revient dans le chevalet 2D : elle grandit et se pose */
+.chevalet2d .tuile-mini.revient { animation: revient 0.45s cubic-bezier(0.2, 1.4, 0.4, 1); box-shadow: 0 0 0 3px #6fd6ff, 0 2px 0 #c8b78f; }
+@keyframes revient { 0% { transform: translateY(-46px) scale(0.25); opacity: 0; } 60% { transform: translateY(0) scale(1.18); opacity: 1; } 100% { transform: none; } }

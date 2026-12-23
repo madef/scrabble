@@ -687,7 +687,24 @@ export class Vue3D {
     return !this.tuilesJoueur.some((t) => t !== sauf && 'ligne' in t.ou && t.ou.ligne === l && t.ou.colonne === c);
   }
 
+  /** Contours bleus qui pulsent autour des lettres posées mais pas encore validées. */
+  private enAttente = new THREE.Group();
+  private matEnAttente = new THREE.MeshBasicMaterial({ color: '#6fd6ff', transparent: true, opacity: 1, depthWrite: false });
+  private geoEnAttente = new THREE.RingGeometry(0.37, 0.52, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2);
+  private marquerEnAttente() {
+    if (!this.enAttente.parent) this.scene.add(this.enAttente);
+    this.enAttente.clear();
+    for (const t of this.tuilesJoueur) {
+      if ('chevalet' in t.ou) continue;
+      const m = new THREE.Mesh(this.geoEnAttente, this.matEnAttente);
+      m.scale.setScalar(Math.SQRT2 * 0.98);
+      m.position.copy(this.centreCase(t.ou.ligne, t.ou.colonne)).setY(SURFACE + 0.24);
+      this.enAttente.add(m);
+    }
+  }
+
   private signaler() {
+    this.marquerEnAttente();
     this.ev.posesChangees(this.poses());
   }
 
@@ -969,6 +986,7 @@ export class Vue3D {
     const dt = Math.min(0.05, this.horloge.getDelta());
     this.animations = this.animations.filter((a) => a(dt));
     this.animerFlammes(dt);
+    this.matEnAttente.opacity = 0.6 + 0.4 * Math.sin(this.tempsFlammes * 5);
     const k = 1 - Math.pow(0.0005, dt); // amorti indépendant de la cadence
     for (const t of this.tuilesJoueur) {
       // vue de dessus : les lettres du chevalet sont montrées en 2D, pas en 3D

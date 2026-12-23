@@ -372,6 +372,7 @@ async function ouvrirPartie(depart: Partie) {
   }
 
   // ------------------------------------------------------------ chevalet en 2D (vue de dessus)
+  let avant2d: Set<number> | null = null;
   function rendreChevalet2d() {
     const v = vue;
     const actif = !!v && v.dessus;
@@ -380,10 +381,15 @@ async function ouvrirPartie(depart: Partie) {
     if (change) requestAnimationFrame(majMarges);
     if (!v || !actif) return;
     const choisi = v.indexSelectionne;
+    const presentes = v.tuilesChevalet();
+    // une lettre qui revient du plateau : on la voit grandir à sa place dans le chevalet
+    const revenues = new Set(presentes.map((x) => x.index).filter((i) => avant2d !== null && !avant2d.has(i)));
+    avant2d = new Set(presentes.map((x) => x.index));
     chevalet2d.replaceChildren(
-      ...v.tuilesChevalet().map(({ index, lettre }) => {
+      ...presentes.map(({ index, lettre }) => {
         const t = tuileMini(lettre, lettre === JOKER ? 0 : valeurLettre(partie.regles, lettre));
         if (index === choisi) t.classList.add('choisie');
+        if (revenues.has(index)) t.classList.add('revient');
         t.addEventListener('pointerdown', (e) => glisser2d(e, t, index));
         return t;
       }),
