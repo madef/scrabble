@@ -233,22 +233,52 @@ export function textureNappe() {
   return t;
 }
 
-/** Flamme de bougie : goutte lumineuse, cœur blanc, bords orangés (affichée en mode additif). */
-export function textureFlamme() {
-  const [c, ctx] = toile(64, 128);
-  const g = ctx.createRadialGradient(32, 84, 2, 32, 74, 46);
-  g.addColorStop(0, 'rgba(255,255,240,1)');
-  g.addColorStop(0.18, 'rgba(255,225,150,0.95)');
-  g.addColorStop(0.45, 'rgba(255,150,50,0.45)');
-  g.addColorStop(1, 'rgba(255,90,10,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  // forme de goutte : pointue en haut
-  ctx.moveTo(32, 6);
-  ctx.bezierCurveTo(52, 50, 58, 92, 32, 120);
-  ctx.bezierCurveTo(6, 92, 12, 50, 32, 6);
-  ctx.fill();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+/** Feutrine de table de jeu : fibres fines et légères irrégularités (couleur neutre, teintée par le matériau). */
+export function textureFeutre() {
+  const T = 512;
+  const [c, ctx] = toile(T);
+  const img = ctx.createImageData(T, T);
+  let graine = 12345;
+  const hasard = () => ((graine = (graine * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  // bruit de valeur doux (taches) + grain fin (fibres)
+  const doux = new Float32Array(33 * 33).map(() => hasard());
+  const lisse = (x: number, y: number) => {
+    const gx = (x / T) * 32, gy = (y / T) * 32;
+    const x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0;
+    const v = (a: number, b: number) => doux[(b % 32) * 33 + (a % 32)];
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    return (v(x0, y0) * (1 - sx) + v(x0 + 1, y0) * sx) * (1 - sy) + (v(x0, y0 + 1) * (1 - sx) + v(x0 + 1, y0 + 1) * sx) * sy;
+  };
+  const hauteur = new Float32Array(T * T);
+  for (let y = 0; y < T; y++)
+    for (let x = 0; x < T; x++) {
+      const h = 0.75 + 0.12 * lisse(x, y) + 0.13 * hasard();
+      hauteur[y * T + x] = h;
+      const i = (y * T + x) * 4;
+      const v = Math.round(220 + 35 * (h - 0.75) * 2);
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.min(255, v);
+      img.data[i + 3] = 255;
+    }
+  ctx.putImageData(img, 0, 0);
+  const couleur = new THREE.CanvasTexture(c);
+  couleur.colorSpace = THREE.SRGBColorSpace;
+  const [n, nctx] = toile(T);
+  const ni = nctx.createImageData(T, T);
+  const H = (x: number, y: number) => hauteur[((y + T) % T) * T + ((x + T) % T)];
+  for (let y = 0; y < T; y++)
+    for (let x = 0; x < T; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * 3, dy = (H(x, y + 1) - H(x, y - 1)) * 3;
+      const l = Math.hypot(dx, dy, 1), i = (y * T + x) * 4;
+      ni.data[i] = (-dx / l * 0.5 + 0.5) * 255;
+      ni.data[i + 1] = (dy / l * 0.5 + 0.5) * 255;
+      ni.data[i + 2] = (1 / l * 0.5 + 0.5) * 255;
+      ni.data[i + 3] = 255;
+    }
+  nctx.putImageData(ni, 0, 0);
+  const relief = new THREE.CanvasTexture(n);
+  for (const t of [couleur, relief]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(10, 8);
+  }
+  return { couleur, relief };
 }

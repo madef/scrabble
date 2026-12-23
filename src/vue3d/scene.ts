@@ -5,10 +5,11 @@ import { fichier } from '../version';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { Bougie } from './bougie';
 import type { Regles } from '../moteur/regles';
 import { valeurLettre } from '../moteur/regles';
 import type { Grille, Pose } from '../moteur/types';
-import { atlasTuiles, textureFlamme, textureOmbreContact, texturePlateau, type AtlasTuiles } from './textures';
+import { atlasTuiles, textureFeutre, textureOmbreContact, texturePlateau, type AtlasTuiles } from './textures';
 
 const CREUX = 0.045; // profondeur des cases (environ un cinquième de la hauteur d'une tuile)
 const SURFACE = -CREUX; // fond des cases, où reposent les tuiles
@@ -92,11 +93,11 @@ export class Vue3D {
     this.controles.maxAzimuthAngle = 0.6;
 
     this.scene.background = new THREE.Color('#2a2420');
-    this.scene.environmentIntensity = 1.4;
+    this.scene.environmentIntensity = 0.85;
 
     // lumière principale : une fenêtre haute sur la gauche, ombres douces
     // lumière froide et douce du vitrail, derrière le plateau ; les bougies apportent le chaud
-    const soleil = new THREE.DirectionalLight('#d6defa', 1.5);
+    const soleil = new THREE.DirectionalLight('#fff0dc', 2.0);
     soleil.position.set(-6, 22, -16);
     soleil.castShadow = true;
     soleil.shadow.mapSize.set(2048, 2048);
@@ -146,25 +147,24 @@ export class Vue3D {
       t.anisotropy = aniso;
       return t;
     };
-    const [hdr, fond, nC, nN, nR, tC, tN, tR, lN, lR] = await Promise.all([
+    const [hdr, fond, nC, nN, nR, lN, lR] = await Promise.all([
       new HDRLoader().loadAsync(fichier('textures/salle-lumiere.hdr')),
       tl.loadAsync(fichier('textures/salle.jpg')),
       charge('noyer-couleur', true), charge('noyer-normale'), charge('noyer-rugosite'),
-      charge('table-couleur', true), charge('table-normale'), charge('table-rugosite'),
       charge('lin-normale'), charge('lin-rugosite'),
     ]);
     hdr.mapping = THREE.EquirectangularReflectionMapping;
     const pmrem = new THREE.PMREMGenerator(this.rendu);
     this.scene.environment = pmrem.fromEquirectangular(hdr).texture;
     // grande salle du château (rendue dans Blender) : la cheminée et la table d'honneur derrière le plateau
-    const ROTATION = Math.PI / 2; // côté sombre de la pièce derrière le plateau : seules les bougies éclairent
+    const ROTATION = Math.PI / 2;
     this.scene.environmentRotation.y = ROTATION;
     // en fond, la même salle en plus fin, floue comme sur une photo : on devine le monde autour de la table
     fond.colorSpace = THREE.SRGBColorSpace;
     fond.mapping = THREE.EquirectangularReflectionMapping;
     this.scene.background = fond;
-    this.scene.backgroundBlurriness = 0.05;
-    this.scene.backgroundIntensity = 1.2;
+    this.scene.backgroundBlurriness = 0.32; // une pièce chaude, réduite à des lueurs floues
+    this.scene.backgroundIntensity = 0.75;
     this.scene.backgroundRotation.y = ROTATION;
 
     this.matBois = new THREE.MeshPhysicalMaterial({
@@ -179,12 +179,20 @@ export class Vue3D {
     this.linNormale = lN;
     this.linRugosite = lR;
 
-    // vieille table en bois foncé, cirée
-    for (const t of [tC, tN, tR]) t.repeat.set(1.6, 1.6);
-    // une vraie table (1,5 m × 1,1 m environ) : au-delà de ses bords, on voit la salle et ceux qui regardent
+    // tapis de jeu en feutrine bordeaux, sur une table aux bords arrondis
+    const feutre = textureFeutre();
     const table = new THREE.Mesh(
       new THREE.BoxGeometry(66, 1.6, 48).translate(0, -0.8, 0).rotateX(Math.PI / 2),
-      new THREE.MeshPhysicalMaterial({ map: tC, color: '#8a7a70', normalMap: tN, roughnessMap: tR, roughness: 1, clearcoat: 0.45, clearcoatRoughness: 0.3 }),
+      new THREE.MeshPhysicalMaterial({
+        color: '#3e0c12',
+        map: feutre.couleur,
+        normalMap: feutre.relief,
+        normalScale: new THREE.Vector2(0.35, 0.35),
+        roughness: 0.95,
+        sheen: 0.5,
+        sheenColor: new THREE.Color('#7a2a33'),
+        sheenRoughness: 0.8,
+      }),
     );
     table.rotation.x = -Math.PI / 2;
     table.position.set(0, -0.62, 2);
@@ -195,46 +203,23 @@ export class Vue3D {
   }
 
   // ------------------------------------------------------------------ décor : objets et bougies
-  private flammes: Array<{ sprite: THREE.Sprite; lumiere: THREE.PointLight; base: number; phase: number }> = [];
+  private bougies: Bougie[] = [];
   private async chargerDecor() {
     // bougies posées sur la table, autour du plateau : ce sont elles qui éclairent la partie
-    const bougies: Array<[number, number, number, number]> = [
-      // x, z, hauteur de la base, hauteur de la bougie
-      [-13.5, -14.5, -0.62, 6],
-      [14.5, -15.5, -0.62, 4],
-      [-17.5, 6.5, -0.62, 3.2],
-    ];
-    const cire = new THREE.MeshStandardMaterial({ color: '#efe4cc', roughness: 0.55, emissive: '#3a2408', emissiveIntensity: 0.4 });
-    const halo = textureFlamme();
-    for (const [x, z, y0, h] of bougies) {
-      if (h > 0) {
-        const c = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.6, h, 20), cire);
-        c.position.set(x, y0 + h / 2, z);
-        c.castShadow = true;
-        this.scene.add(c);
-      }
-      const yf = y0 + h + 0.9;
-      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo, color: '#ffd08a', blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-      sprite.position.set(x, yf, z);
-      sprite.scale.set(1.3, 2.4, 1);
-      this.scene.add(sprite);
-      const lumiere = new THREE.PointLight('#ffb35c', 0, 45, 1.6);
-      lumiere.position.set(x, yf + 0.3, z);
-      this.scene.add(lumiere);
-      this.flammes.push({ sprite, lumiere, base: 230, phase: Math.random() * 100 });
+    for (const [x, z, h, p] of [
+      [-13.5, -14.5, 6, 150],
+      [14.5, -15.5, 4.2, 140],
+      [-17.5, 6.5, 3.2, 110],
+    ] as const) {
+      const b = new Bougie(x, -0.62, z, h, 0.5, p);
+      this.scene.add(b.groupe);
+      this.bougies.push(b);
     }
   }
   private tempsFlammes = 0;
   private animerFlammes(dt: number) {
     this.tempsFlammes += dt;
-    for (const f of this.flammes) {
-      const t = this.tempsFlammes * 7 + f.phase;
-      // vacillement : somme de sinus de fréquences différentes, sans régularité visible
-      const v = 0.82 + 0.1 * Math.sin(t) + 0.06 * Math.sin(t * 2.7 + 1.3) + 0.04 * Math.sin(t * 6.1);
-      f.lumiere.intensity = f.base * v;
-      f.sprite.scale.set(1.2 + 0.15 * v, 2.2 * v + 0.3, 1);
-      f.sprite.material.rotation = 0.05 * Math.sin(t * 1.3);
-    }
+    for (const b of this.bougies) b.animer(this.tempsFlammes);
   }
   private linNormale!: THREE.Texture;
   private geoOmbre = new THREE.PlaneGeometry(1.25, 1.25).rotateX(-Math.PI / 2);
@@ -922,7 +907,7 @@ export class Vue3D {
     const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * echelle);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * asp);
     // vue inclinée « assis à la table » : assez basse pour voir la salle et ceux qui regardent
-    const polaire = this.vueDeDessus ? 0.12 : asp < 0.9 ? 0.72 : 1.0;
+    const polaire = this.vueDeDessus ? 0.12 : asp < 0.9 ? 0.5 : 0.8;
     const dH = largeur / 2 / Math.tan(hfov / 2);
     const dV = (profondeur * Math.cos(polaire * 0.8)) / 2 / Math.tan(vfov / 2);
     const d = Math.max(dH, dV) * 1.04;

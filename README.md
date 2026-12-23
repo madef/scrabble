@@ -31,8 +31,8 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 ## Textures
 
 `public/textures/` : textures Poly Haven (CC0) — `noyer-*` (wood_table_001, plateau et chevalet),
-`table-*` (dark_wood), `erable-*` (white_maple_veneer, tuiles), `lin-*` (rough_linen, cases),
-`salle.jpg` / `salle-lumiere.hdr` : church_museum_table (Poly Haven, CC0), fond sombre et éclairage. Table : dark_wood.
+`lin-*` (rough_linen, cases). Table : feutrine bordeaux dessinée par le jeu (textureFeutre). Bougies : `src/vue3d/bougie.ts`.
+`salle.jpg` / `salle-lumiere.hdr` : warm_restaurant_night (Poly Haven, CC0), fond très flou et éclairage.
 
 ## Dictionnaire
 
