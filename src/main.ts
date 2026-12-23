@@ -159,22 +159,24 @@ async function ouvrirPartie(depart: Partie) {
   const btnEchanger = bouton('', icones.echanger, 'Échanger', () => echanger());
   const btnPasser = bouton('', icones.passer, 'Passer', () => passer(), 'Passer mon tour');
   const btnRappeler = bouton('', icones.rappeler, 'Reprendre', () => vue!.rappeler(), 'Reprendre les lettres posées');
-  const btnMelanger = bouton('', icones.melanger, 'Mélanger', () => vue!.melanger());
+  const btnMelanger = bouton('', icones.melanger, 'Mélanger', () => { vue!.melanger(); rendreChevalet2d(); });
   // mode débutant : un bouton d'aide, sans limite
   const debutant = (partie.joueurs[ordi].niveau ?? 1) <= 1;
   const btnIndice = bouton('indice', icones.indice, 'Indice', () => void ouvrirIdees(), 'Des idées de mots');
   const barre = h('div', { class: 'barre' }, btnRappeler, btnMelanger, btnEchanger, btnPasser, debutant ? btnIndice : null, boutonJouer);
   const panneauIdees = h('div', { class: 'idees', hidden: true });
+  const chevalet2d = h('div', { class: 'chevalet2d', hidden: true });
+  const bulle = h('div', { class: 'bulle-plateau', hidden: true });
   const ecran = h('div', { class: 'jeu' },
     toile,
     h('div', { class: 'hud-haut' },
       h('button', { class: 'btn icone', title: 'Accueil', 'aria-label': 'Accueil', html: icones.menu, onclick: () => { vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }),
       scoreH, scoreO, h('div', { class: 'espace' }), sac,
-      h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => vue!.basculerVue() }),
+      h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => { vue!.basculerVue(); rendreChevalet2d(); majMarges(); } }),
       h('button', { class: 'btn icone', title: 'Journal des coups', html: icones.journal, onclick: () => (journal.hidden = !journal.hidden) }),
     ),
-    message, journal, panneauIdees,
-    h('div', { class: 'hud-bas' }, barre),
+    message, journal, panneauIdees, bulle,
+    h('div', { class: 'hud-bas' }, chevalet2d, barre),
     chargement,
   );
   app.append(ecran);
@@ -184,19 +186,22 @@ async function ouvrirPartie(depart: Partie) {
   let dernierOrdi: Array<Node | string> = []; // ce que l'ordinateur vient de faire, rappelé dans le bandeau
   let coupPret: Extract<Coup, { type: 'pose' }> | null = null;
   vue = new Vue3D(toile, {
-    posesChangees: (poses) => void apercu(poses),
+    posesChangees: (poses) => { rendreChevalet2d(); void apercu(poses); },
     demanderJoker: choisirJoker,
+    appuiLong: (l, c) => menuTuile(l, c),
+    cameraBougee: () => placerBulle(),
   });
   await Promise.all([vue.charger(), document.fonts.ready, demarrerMoteur()]);
   vue.construirePlateau(partie.regles);
   if (params.has('maquette')) Object.assign(window, { vue, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
   const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
-  const majMarges = () => {
+  function majMarges() {
     if (!vue) return;
     const hEcran = ecran.clientHeight;
-    vue.marges = { haut: hudHaut.getBoundingClientRect().bottom + 40, bas: hEcran - barre.getBoundingClientRect().top + 6 };
+    const bas = (chevalet2d.hidden ? barre : chevalet2d).getBoundingClientRect().top;
+    vue.marges = { haut: hudHaut.getBoundingClientRect().bottom + 40, bas: hEcran - bas + 6 };
     vue.cadrer();
-  };
+  }
   new ResizeObserver(majMarges).observe(ecran);
   majMarges();
   dessiner(true);
@@ -227,6 +232,7 @@ async function ouvrirPartie(depart: Partie) {
         lettres = [...debut, ...reste];
       }
       v.afficherChevalet(lettres);
+      rendreChevalet2d();
     }
     v.afficherChevaletAdverse(partie.joueurs[ordi].chevalet.length);
     const dernier = (j: number) => {
@@ -307,6 +313,7 @@ async function ouvrirPartie(depart: Partie) {
     const seq = ++verifSeq;
     coupPret = null;
     if (partie.tour !== humain || partie.terminee) return etatJouer('Jouer', false);
+    bulle.hidden = true;
     if (!poses.length) {
       consigne();
       return etatJouer('Jouer', false);
@@ -319,11 +326,157 @@ async function ouvrirPartie(depart: Partie) {
       annonce('toi', 'À toi de jouer', v.coup.mots.map((m) => m.mot).join(' + '), ' → ', h('b', {}, `${v.coup.points} pts`), v.coup.primeTout ? ' (toutes les lettres !)' : '', '. Appuie sur « Jouer » pour valider.');
     } else {
       etatJouer(v.motsInconnus?.length ? 'Mot inconnu' : 'Pose invalide', false, true);
+      consigne();
       if (v.motsInconnus?.length) {
         const inconnus = v.motsInconnus;
-        annonce('toi', 'À toi de jouer', `Pas dans le dictionnaire : ${inconnus.join(', ')}. `,
-          h('button', { class: 'lien-bandeau', onclick: () => accepterMots(inconnus) }, `C’est un vrai mot ? L’accepter`));
-      } else annonce('toi', 'À toi de jouer', `${v.erreur}.`, ' Touche une lettre posée pour la reprendre.');
+        montrerBulle(poses,
+          h('b', {}, inconnus.join(', ')), inconnus.length > 1 ? ' n’existent pas dans le dictionnaire.' : ' n’existe pas dans le dictionnaire.',
+          h('button', { class: 'lien-bulle', onclick: () => accepterMots(inconnus) }, 'Accepter quand même'));
+      } else montrerBulle(poses, `${v.erreur[0].toUpperCase()}${v.erreur.slice(1)}.`);
+    }
+  }
+
+  // ------------------------------------------------------------ bulle posée sur le plateau
+  let bulleAncre: Pose[] = [];
+  function montrerBulle(poses: Pose[], ...contenu: Array<Node | string>) {
+    bulleAncre = poses;
+    bulle.replaceChildren(h('div', {}, ...contenu));
+    bulle.hidden = false;
+    placerBulle();
+  }
+  function placerBulle() {
+    if (bulle.hidden || !vue || !bulleAncre.length) return;
+    // au-dessus de la lettre posée la plus haute à l'écran
+    const points = bulleAncre.map((p) => vue!.ecran({ ligne: p.ligne, colonne: p.colonne }));
+    const haut = points.reduce((a, b) => (b.y < a.y ? b : a));
+    const bas = points.reduce((a, b) => (b.y > a.y ? b : a));
+    const x = points.reduce((s, p) => s + p.x, 0) / points.length;
+    const r = ecran.getBoundingClientRect();
+    const demi = bulle.offsetWidth / 2 + 8;
+    bulle.style.left = `${Math.max(demi, Math.min(r.width - demi, x - r.left))}px`;
+    // au-dessus des lettres, sauf s'il n'y a pas la place sous le bandeau : alors en dessous
+    const limite = message.getBoundingClientRect().bottom - r.top + 8;
+    const dessus = haut.y - r.top - 26 - bulle.offsetHeight > limite;
+    bulle.classList.toggle('dessous', !dessus);
+    bulle.style.top = dessus ? `${haut.y - r.top - 26}px` : `${bas.y - r.top + 26}px`;
+    // la flèche reste pointée sur les lettres même quand la bulle est décalée sur le côté
+    bulle.style.setProperty('--fleche', `${x - r.left - parseFloat(bulle.style.left) + bulle.offsetWidth / 2}px`);
+  }
+
+  // ------------------------------------------------------------ chevalet en 2D (vue de dessus)
+  function rendreChevalet2d() {
+    const v = vue;
+    const actif = !!v && v.dessus;
+    const change = chevalet2d.hidden === actif;
+    chevalet2d.hidden = !actif;
+    if (change) requestAnimationFrame(majMarges);
+    if (!v || !actif) return;
+    const choisi = v.indexSelectionne;
+    chevalet2d.replaceChildren(
+      ...v.tuilesChevalet().map(({ index, lettre }) => {
+        const t = tuileMini(lettre, lettre === JOKER ? 0 : valeurLettre(partie.regles, lettre));
+        if (index === choisi) t.classList.add('choisie');
+        t.addEventListener('pointerdown', (e) => glisser2d(e, t, index));
+        return t;
+      }),
+    );
+  }
+
+  function glisser2d(e: PointerEvent, el: HTMLElement, index: number) {
+    if (v_verrouillee()) return;
+    e.preventDefault();
+    const depart = { x: e.clientX, y: e.clientY };
+    let fantome: HTMLElement | null = null;
+    const bouge = (m: PointerEvent) => {
+      if (!fantome && Math.hypot(m.clientX - depart.x, m.clientY - depart.y) < 6) return;
+      if (!fantome) {
+        fantome = el.cloneNode(true) as HTMLElement;
+        fantome.classList.add('tuile-volante');
+        document.body.append(fantome);
+        el.style.opacity = '0.3';
+      }
+      fantome.style.left = `${m.clientX}px`;
+      fantome.style.top = `${m.clientY - 34}px`; // au-dessus du doigt, pour voir la case visée
+      vue!.survolEcran(m.clientX, m.clientY - 34);
+    };
+    const fin = (u: PointerEvent) => {
+      window.removeEventListener('pointermove', bouge);
+      window.removeEventListener('pointerup', fin);
+      window.removeEventListener('pointercancel', fin);
+      if (fantome) {
+        fantome.remove();
+        el.style.opacity = '';
+        if (!vue!.poserDepuisEcran(index, u.clientX, u.clientY - 34)) vue!.survolEcran(null);
+      } else {
+        // simple appui : sélection, puis appui sur une case du plateau
+        vue!.selectionnerIndex(vue!.indexSelectionne === index ? null : index);
+      }
+      rendreChevalet2d();
+    };
+    window.addEventListener('pointermove', bouge);
+    window.addEventListener('pointerup', fin);
+    window.addEventListener('pointercancel', fin);
+  }
+  const v_verrouillee = () => !vue || vue.verrouille || partie.tour !== humain;
+
+  // ------------------------------------------------------------ appui long sur une lettre jouée
+  /** Mots (2 lettres ou plus) qui passent par une case, à l'horizontale et à la verticale. */
+  function motsEn(l: number, c: number) {
+    const g = partie.grille;
+    const n = g.length;
+    const res: string[] = [];
+    for (const [dl, dc] of [[0, 1], [1, 0]]) {
+      let a = l, b = c;
+      while (a - dl >= 0 && b - dc >= 0 && g[a - dl][b - dc]) { a -= dl; b -= dc; }
+      let mot = '';
+      while (a < n && b < n && g[a][b]) { mot += g[a][b]!.lettre; a += dl; b += dc; }
+      if (mot.length >= 2) res.push(mot);
+    }
+    return res;
+  }
+
+  function menuTuile(l: number, c: number) {
+    const mots = motsEn(l, c);
+    let qui = '';
+    for (const t of partie.historique) {
+      if (t.coup.type === 'pose' && t.coup.poses.some((p) => p.ligne === l && p.colonne === c)) {
+        qui = partie.joueurs[t.joueur].ordinateur ? 'Lettre posée par l’ordinateur' : 'Lettre posée par toi';
+      }
+    }
+    const f = fenetre(h('div', {},
+      h('h2', {}, mots.length > 1 ? 'Les mots de cette lettre' : 'Le mot de cette lettre'),
+      qui ? h('p', {}, qui) : '',
+      ...mots.map((m) =>
+        h('div', { class: 'ligne-mot' },
+          h('b', {}, m),
+          h('a', { href: definition(m), target: '_blank', rel: 'noopener', class: 'lien' }, 'définition'),
+          h('button', { class: 'btn petit refuser', onclick: () => { f.fermer(); void refuserMot(m); } }, 'Refuser ce mot'),
+        ),
+      ),
+      h('div', { class: 'ligne-boutons', style: { marginTop: '12px' } }, h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer')),
+    ));
+  }
+
+  /** Mot refusé : retiré pour tout le monde ; si l'ordinateur vient de le jouer, il reprend son coup et rejoue. */
+  async function refuserMot(mot: string) {
+    try {
+      await corriger(mot, 'retirer', partie.joueurs[humain].nom, 'refusé par appui long');
+    } catch (e) {
+      alert(`Impossible d’enregistrer : ${e instanceof Error ? e.message : e}`);
+      return;
+    }
+    const d = partie.historique[partie.historique.length - 1];
+    if (d?.joueur === ordi && d.coup.type === 'pose' && d.coup.mots.some((m) => m.mot === mot) && partie.tour === humain) {
+      const ordre = vue!.ordreChevalet().concat(vue!.poses().map((p) => (p.joker ? JOKER : p.lettre)));
+      partie = rejouerPartie(partie, partie.historique.length - 1);
+      stockage.enregistrerPartieEnCours(partie);
+      dernierOrdi = [];
+      dessiner(true, ordre);
+      annonce('ordi', 'Au tour de l’ordinateur', `${mot} est refusé : l’ordinateur reprend son coup.`);
+      await attendre(900);
+      await jouerOrdinateur();
+    } else {
+      annonce('toi', 'À toi de jouer', `${mot} ne sera plus accepté dans les prochains coups (il reste sur le plateau).`);
     }
   }
 
@@ -348,47 +501,6 @@ async function ouvrirPartie(depart: Partie) {
             void apercu(vue!.poses());
           },
         }, 'Accepter'),
-      ),
-    ));
-  }
-
-  /** Le joueur refuse un mot de l'ordinateur : le mot est retiré pour tout le monde et l'ordinateur rejoue. */
-  function contester(coup: Extract<Coup, { type: 'pose' }>) {
-    const choix = new Set(coup.mots.slice(0, 1).map((m) => m.mot));
-    const lignes = coup.mots.map((m) => {
-      const c = h('input', { type: 'checkbox', checked: choix.has(m.mot) }) as HTMLInputElement;
-      c.addEventListener('change', () => (c.checked ? choix.add(m.mot) : choix.delete(m.mot)));
-      return h('label', { class: 'ligne-mot' }, c, h('b', {}, m.mot), h('a', { href: definition(m.mot), target: '_blank', rel: 'noopener', class: 'lien' }, 'définition'));
-    });
-    const f = fenetre(h('div', {},
-      h('h2', {}, 'Refuser le mot de l’ordinateur ?'),
-      h('p', {}, 'Le mot coché sera retiré du dictionnaire du jeu pour tous les joueurs (l’administrateur le verra). L’ordinateur reprend son coup et en joue un autre.'),
-      ...lignes,
-      h('div', { class: 'ligne-boutons', style: { marginTop: '12px' } },
-        h('button', { class: 'btn', onclick: () => f.fermer() }, 'Annuler'),
-        h('button', {
-          class: 'btn principal',
-          onclick: async () => {
-            if (!choix.size) return;
-            f.fermer();
-            try {
-              for (const m of choix) await corriger(m, 'retirer', partie.joueurs[humain].nom, `joué par l’ordinateur`);
-            } catch (e) {
-              alert(`Impossible d’enregistrer : ${e instanceof Error ? e.message : e}`);
-              return;
-            }
-            const dernierTour = partie.historique[partie.historique.length - 1];
-            // l'ordinateur reprend son coup seulement si c'est encore le dernier coup joué
-            if (dernierTour?.joueur === ordi && JSON.stringify(dernierTour.coup) === JSON.stringify(coup)) {
-              const ordre = vue!.ordreChevalet().concat(vue!.poses().map((p) => (p.joker ? JOKER : p.lettre)));
-              partie = rejouerPartie(partie, partie.historique.length - 1);
-              stockage.enregistrerPartieEnCours(partie);
-              dernierOrdi = [];
-              dessiner(true, ordre);
-              await jouerOrdinateur();
-            }
-          },
-        }, 'Refuser'),
       ),
     ));
   }
@@ -509,8 +621,7 @@ async function ouvrirPartie(depart: Partie) {
     await appliquer(coup);
     dernierOrdi =
       coup.type === 'pose'
-        ? ['L’ordinateur a joué ', h('b', {}, coup.mots.map((m) => m.mot).join(', ')), ` (${coup.points} pts). `,
-            h('button', { class: 'lien-bandeau', onclick: () => contester(coup) }, 'Contester'), ' ']
+        ? ['L’ordinateur a joué ', h('b', {}, coup.mots.map((m) => m.mot).join(', ')), ` (${coup.points} pts).`]
         : coup.type === 'echange'
           ? [`L’ordinateur a échangé ${coup.lettres.length} lettre${coup.lettres.length > 1 ? 's' : ''}.`]
           : ['L’ordinateur a passé son tour.'];

@@ -28,6 +28,10 @@ export interface EvenementsVue {
   posesChangees(poses: Pose[]): void;
   /** une tuile joker vient d'être posée : demander la lettre (null = annuler) */
   demanderJoker(): Promise<string | null>;
+  /** appui long sur une lettre déjà jouée */
+  appuiLong?(ligne: number, colonne: number): void;
+  /** la caméra a bougé (pour replacer ce qui est dessiné par-dessus le plateau) */
+  cameraBougee?(): void;
 }
 
 export class Vue3D {
@@ -79,11 +83,13 @@ export class Vue3D {
     this.controles.maxDistance = 60;
     this.controles.enablePan = true;
     this.controles.screenSpacePanning = false;
-    // un doigt : seulement les lettres ; deux doigts : zoom et déplacement. Le plateau ne tourne qu'un peu.
-    this.controles.touches = { ONE: null as unknown as THREE.TOUCH, TWO: THREE.TOUCH.DOLLY_PAN };
+    // un doigt hors des lettres : tourner (un peu) ; deux doigts : zoom et déplacement.
+    // Rotation bornée : jamais assez pour voir la face des lettres de l'ordinateur.
+    this.controles.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     this.controles.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
-    this.controles.minAzimuthAngle = -0.5;
-    this.controles.maxAzimuthAngle = 0.5;
+    this.controles.minAzimuthAngle = -0.6;
+    this.controles.addEventListener('change', () => this.ev.cameraBougee?.());
+    this.controles.maxAzimuthAngle = 0.6;
 
     this.scene.background = new THREE.Color('#2a2420');
     this.scene.environmentIntensity = 0.5;
@@ -453,6 +459,15 @@ export class Vue3D {
         if (!cas) return;
         this.occupees.add(`${l},${c}`);
         const t = this.nouvelleTuile(cas.lettre, cas.joker);
+        t.userData.case = [l, c];
+        if (dernieres.some(([a, b]) => a === l && b === c)) {
+          // dernier coup joué : tuile légèrement dorée
+          const m = (t.material as THREE.MeshPhysicalMaterial).clone();
+          m.color.set('#ffe7a8');
+          m.emissive.set('#5a3d00');
+          m.emissiveIntensity = 0.35;
+          t.material = m;
+        }
         const p = this.centreCase(l, c);
         t.position.copy(p);
         const ombre = new THREE.Mesh(this.geoOmbre, this.matOmbre);
@@ -651,6 +666,31 @@ export class Vue3D {
       this.glisse = { t, decalage: t.objet.position.clone().sub(p).setY(0), depart: { x: e.clientX, y: e.clientY }, bouge: false };
       return;
     }
+    // appui long sur une lettre déjà jouée (la rotation reste possible si le doigt bouge)
+    const jouee = this.rayon.intersectObjects(this.posees.children.filter((o) => o.userData.case), false)[0];
+    if (jouee && this.ev.appuiLong) {
+      const [l, c] = jouee.object.userData.case as [number, number];
+      const depart = { x: e.clientX, y: e.clientY };
+      const annuler = () => {
+        clearTimeout(minuterie);
+        this.rendu.domElement.removeEventListener('pointermove', bouge);
+        this.rendu.domElement.removeEventListener('pointerup', annuler);
+        this.rendu.domElement.removeEventListener('pointercancel', annuler);
+      };
+      const bouge = (m: PointerEvent) => {
+        if (Math.hypot(m.clientX - depart.x, m.clientY - depart.y) > 8) annuler();
+      };
+      const minuterie = setTimeout(() => {
+        annuler();
+        this.controles.enabled = false; // stoppe la rotation commencée
+        this.controles.enabled = true;
+        navigator.vibrate?.(30);
+        this.ev.appuiLong?.(l, c);
+      }, 550);
+      this.rendu.domElement.addEventListener('pointermove', bouge);
+      this.rendu.domElement.addEventListener('pointerup', annuler);
+      this.rendu.domElement.addEventListener('pointercancel', annuler);
+    }
     // appui sur une case alors qu'une tuile est sélectionnée : on la pose
     if (this.selection) {
       const s = this.rayon.intersectObject(this.plateau.getObjectByName('surface')!, false)[0];
@@ -758,8 +798,60 @@ export class Vue3D {
   // ------------------------------------------------------------------ caméra
   basculerVue(dessus?: boolean) {
     this.vueDeDessus = dessus ?? !this.vueDeDessus;
+    this.chevaletGroupe.visible = !this.vueDeDessus;
+    this.chevaletAdverse.visible = !this.vueDeDessus;
     this.cadrer();
     return this.vueDeDessus;
+  }
+  get dessus() {
+    return this.vueDeDessus;
+  }
+
+  // ------------------------------------------------------------------ chevalet en 2D (vue de dessus)
+  /** Lettres restées sur le chevalet, avec leur place. */
+  tuilesChevalet(): Array<{ index: number; lettre: string }> {
+    return this.tuilesJoueur
+      .filter((t) => 'chevalet' in t.ou)
+      .map((t) => ({ index: (t.ou as { chevalet: number }).chevalet, lettre: t.lettre }))
+      .sort((a, b) => a.index - b.index);
+  }
+
+  private caseEcran(x: number, y: number): [number, number] | null {
+    const r = this.rendu.domElement.getBoundingClientRect();
+    this.rayon.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
+    const s = this.rayon.intersectObject(this.plateau.getObjectByName('surface')!, false)[0];
+    return s ? this.caseSous(s.point) : null;
+  }
+
+  /** Surligne la case sous le doigt pendant qu'on glisse une lettre du chevalet 2D (null = effacer). */
+  survolEcran(x: number | null, y = 0) {
+    const cas = x === null ? null : this.caseEcran(x, y);
+    if (cas && this.caseLibre(cas[0], cas[1])) {
+      this.surbrillance.visible = true;
+      this.surbrillance.position.copy(this.centreCase(cas[0], cas[1])).setY(SURFACE + 0.004);
+    } else this.surbrillance.visible = false;
+  }
+
+  /** Lâcher d'une lettre du chevalet 2D : vrai si elle a trouvé une case libre. */
+  poserDepuisEcran(index: number, x: number, y: number): boolean {
+    this.surbrillance.visible = false;
+    const t = this.tuilesJoueur.find((u) => 'chevalet' in u.ou && u.ou.chevalet === index);
+    const cas = this.caseEcran(x, y);
+    if (!t || !cas || !this.caseLibre(cas[0], cas[1], t)) return false;
+    // la tuile part de sa place à l'écran : elle apparaît là où on l'a lâchée
+    t.objet.position.copy(this.centreCase(cas[0], cas[1])).setY(0.8);
+    t.objet.scale.setScalar(1);
+    void this.poserSur(t, cas[0], cas[1]);
+    return true;
+  }
+
+  /** Sélection d'une lettre du chevalet 2D (un appui sur une case la posera). */
+  selectionnerIndex(index: number | null) {
+    const t = index === null ? null : this.tuilesJoueur.find((u) => 'chevalet' in u.ou && u.ou.chevalet === index) ?? null;
+    this.selectionner(t);
+  }
+  get indexSelectionne() {
+    return this.selection && 'chevalet' in this.selection.ou ? this.selection.ou.chevalet : null;
   }
 
   cadrer() {
@@ -774,14 +866,15 @@ export class Vue3D {
     const echelle = utile / H; // la zone utile ne couvre qu'une partie de la hauteur
     // on veut voir le plateau + le chevalet
     const largeur = n + 2;
-    const profondeur = n + 4.2 + 2.2 * this.ech;
+    // vue de dessus : le plateau seul (le chevalet est dessiné en 2D en bas de l'écran)
+    const profondeur = this.vueDeDessus ? n + 2 : n + 4.2 + 2.2 * this.ech;
     const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * echelle);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * asp);
     const polaire = this.vueDeDessus ? 0.12 : asp < 0.9 ? 0.45 : 0.62;
     const dH = largeur / 2 / Math.tan(hfov / 2);
     const dV = (profondeur * Math.cos(polaire * 0.8)) / 2 / Math.tan(vfov / 2);
     const d = Math.max(dH, dV) * 1.04;
-    const cible = new THREE.Vector3(0, 0, -0.3 + 0.8 * this.ech);
+    const cible = this.vueDeDessus ? new THREE.Vector3(0, 0, 0.2) : new THREE.Vector3(0, 0, -0.3 + 0.8 * this.ech);
     const pos = new THREE.Vector3(0, Math.cos(polaire) * d, Math.sin(polaire) * d).add(cible);
     this.animerCamera(pos, cible);
   }
@@ -825,6 +918,8 @@ export class Vue3D {
     this.animations = this.animations.filter((a) => a(dt));
     const k = 1 - Math.pow(0.0005, dt); // amorti indépendant de la cadence
     for (const t of this.tuilesJoueur) {
+      // vue de dessus : les lettres du chevalet sont montrées en 2D, pas en 3D
+      t.objet.visible = !(this.vueDeDessus && 'chevalet' in t.ou && this.glisse?.t !== t);
       t.objet.position.lerp(t.cible, k);
       const e = 'chevalet' in t.ou && !(this.glisse && this.glisse.t === t) ? this.ech : 1;
       t.objet.scale.lerp(new THREE.Vector3(e, e, e), k);
