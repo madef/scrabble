@@ -33,3 +33,15 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 `public/textures/` : textures Poly Haven (CC0) — `noyer-*` (wood_table_001, plateau et chevalet),
 `table-*` (oak_veneer_01), `erable-*` (white_maple_veneer, tuiles), `lin-*` (rough_linen, cases),
 `salon.hdr` (anniversary_lounge 1k, éclairage).
+
+## Dictionnaire
+
+- `outils/mots.txt` : formes développées du dictionnaire Hunspell (Grammalecte, MPL 2.0), **chaque forme revérifiée
+  par Hunspell** (l'outil `unmunch` produit des formes fausses, comme EXCELLENTTE, qui sont écartées) : 401 802 mots.
+- `outils/mots-courants.txt` (157 574) : formes des mots dont le lemme a une fréquence ≥ 1 par million dans Lexique 3.83
+  (films ou livres, CC BY-SA 4.0) — vocabulaire de l'ordinateur niveau 2.
+- `outils/mots-faciles.txt` (28 969) : lemmes de fréquence ≥ 20, sans les temps rares (passé simple, imparfait du
+  subjonctif) — vocabulaire de l'ordinateur débutant. Le niveau 3 utilise tout le dictionnaire.
+- Corrections des joueurs (mot accepté / refusé pendant une partie) : `serveur/serveur.mjs`, partagées par tous,
+  journal et annulation sur `/admin` (accès : personne connectée par Cloudflare Access ; variable `LETTRE_ADMINS`
+  pour restreindre à certaines adresses).

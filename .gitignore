@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.blend1
 public/dico/mots.bin
+public/dico/courants.bin
+public/dico/faciles.bin

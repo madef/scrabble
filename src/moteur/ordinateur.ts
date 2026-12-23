@@ -3,7 +3,7 @@
 import type { Dictionnaire } from './dico';
 import { genererCoups, type CoupGenere } from './generateur';
 import { entier, type Hasard } from './hasard';
-import { detaillerPose, echangePossible, JOKER } from './partie';
+import { detaillerPose, echangePossible, evaluerPose, JOKER } from './partie';
 import type { Coup, Partie } from './types';
 
 /** Ce qu'une stratégie reçoit : la partie, le dictionnaire, les coups légaux du joueur au trait, le hasard. */
@@ -100,11 +100,12 @@ const debutant: Strategie = {
   choisir(ctx) {
     const { coups, hasard } = ctx;
     if (coups.length === 0) return echangeOuPasse(ctx);
-    // coups de score moyen : entre le 30e et le 60e centile (coups triés du meilleur au moins bon)
+    // un joueur qui débute : des mots très courants (filtre du worker), courts, posés avec 2 ou 3 lettres,
+    // et rarement le meilleur coup : on pioche dans la moitié basse des coups
     const n = coups.length;
-    let tranche = coups.slice(Math.floor(n * 0.4), Math.max(Math.floor(n * 0.7), Math.floor(n * 0.4) + 1));
-    const courts = tranche.filter((c) => c.poses.length <= 4);
-    if (courts.length > 0) tranche = courts;
+    let tranche = coups.slice(Math.floor(n * 0.5), Math.max(Math.floor(n * 0.9), Math.floor(n * 0.5) + 1));
+    const simples = tranche.filter((c) => c.poses.length <= 3 && c.points <= 20);
+    if (simples.length > 0) tranche = simples;
     return coupPose(ctx, tranche[entier(hasard, tranche.length)]);
   },
 };
@@ -114,8 +115,11 @@ const moyen: Strategie = {
   choisir(ctx) {
     const { coups, hasard } = ctx;
     if (coups.length === 0) return echangeOuPasse(ctx);
-    const top = coups.slice(0, 5);
-    return coupPose(ctx, top[entier(hasard, top.length)]);
+    // un bon coup, mais pas toujours le meilleur : entre le 3e coup et le premier cinquième
+    const debut = Math.min(2, coups.length - 1);
+    const fin = Math.max(debut + 1, Math.floor(coups.length * 0.2));
+    const tranche = coups.slice(debut, Math.min(fin, debut + 25));
+    return coupPose(ctx, tranche[entier(hasard, tranche.length)]);
   },
 };
 
@@ -152,26 +156,32 @@ export function strategiePour(niveau: number): Strategie {
   return NIVEAUX[k];
 }
 
-/** Coups légaux du joueur au trait, triés par points décroissants. */
-export function coupsLegaux(partie: Partie, dico: Dictionnaire): CoupGenere[] {
+/** Filtre de mots : faux = l'ordinateur n'a pas le droit de former ce mot (retiré par les joueurs, trop rare…). */
+export type FiltreMots = (mot: string) => boolean;
+
+/** Coups légaux du joueur au trait, triés par points décroissants ; filtre : tous les mots formés doivent passer. */
+export function coupsLegaux(partie: Partie, dico: Dictionnaire, filtre?: FiltreMots): CoupGenere[] {
   const chevalet = partie.joueurs[partie.tour].chevalet;
-  const coups = genererCoups(partie.grille, chevalet, partie.regles, dico);
+  let coups = genererCoups(partie.grille, chevalet, partie.regles, dico);
+  if (filtre) {
+    coups = coups.filter((c) => evaluerPose(partie.grille, partie.regles, c.poses, true).mots.every((m) => filtre(m.mot)));
+  }
   coups.sort((a, b) => b.points - a.points || a.poses.length - b.poses.length);
   return coups;
 }
 
 /** Coup choisi par l'ordinateur pour le joueur au trait. */
-export function choisirCoup(partie: Partie, dico: Dictionnaire, niveau: number, hasard: Hasard): Coup {
+export function choisirCoup(partie: Partie, dico: Dictionnaire, niveau: number, hasard: Hasard, filtre?: FiltreMots): Coup {
   if (partie.terminee) throw new Error('la partie est terminée');
   const strategie = strategiePour(niveau);
   const chevalet = partie.joueurs[partie.tour].chevalet;
-  return strategie.choisir({ partie, dico, chevalet, coups: coupsLegaux(partie, dico), hasard });
+  return strategie.choisir({ partie, dico, chevalet, coups: coupsLegaux(partie, dico, filtre), hasard });
 }
 
 /** Les n meilleurs coups (par points) du joueur au trait, détaillés (mots, points) : pour « tu aurais pu jouer… ». */
-export function meilleursCoups(partie: Partie, dico: Dictionnaire, n: number): Extract<Coup, { type: 'pose' }>[] {
+export function meilleursCoups(partie: Partie, dico: Dictionnaire, n: number, filtre?: FiltreMots): Extract<Coup, { type: 'pose' }>[] {
   if (partie.terminee) return [];
-  return coupsLegaux(partie, dico)
+  return coupsLegaux(partie, dico, filtre)
     .slice(0, Math.max(0, n))
     .map((c) => detaillerPose(partie.grille, partie.regles, c.poses));
 }

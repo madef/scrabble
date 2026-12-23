@@ -1,6 +1,7 @@
 // Web Worker du moteur : garde le dictionnaire en mémoire et fait les calculs lourds hors de la page.
 // Création : new Worker(new URL('./moteur/travailleur.ts', import.meta.url), { type: 'module' })
-import { chargerDictionnaire, type Dictionnaire } from './dico';
+import { chargerDictionnaire } from './dico';
+import { Lexique } from './lexique';
 import { creerHasard, deriverGraine } from './hasard';
 import { choisirCoup, meilleursCoups } from './ordinateur';
 import { verifierPose } from './partie';
@@ -13,36 +14,55 @@ interface Portee {
 const portee = self as unknown as Portee;
 
 const URL_PAR_DEFAUT = `${import.meta.env.BASE_URL}dico/mots.bin`;
-let dico: Promise<Dictionnaire> | null = null;
+let lexique: Promise<Lexique> | null = null;
 
-function charger(url?: string): Promise<Dictionnaire> {
-  if (!dico || url) {
-    dico = chargerDictionnaire(url ?? URL_PAR_DEFAUT);
-    dico.catch(() => (dico = null));
+function charger(url?: string, urlCourants?: string, urlFaciles?: string): Promise<Lexique> {
+  if (!lexique || url) {
+    lexique = Promise.all([
+      chargerDictionnaire(url ?? URL_PAR_DEFAUT),
+      urlCourants ? chargerDictionnaire(urlCourants) : Promise.resolve(null),
+      urlFaciles ? chargerDictionnaire(urlFaciles) : Promise.resolve(null),
+    ]).then(([complet, courants, faciles]) => new Lexique(complet, courants, undefined, faciles));
+    lexique.catch(() => (lexique = null));
   }
-  return dico;
+  return lexique;
 }
 
 /** Hasard de l'ordinateur : dérivé de la graine et du numéro de tour, pour qu'un rejeu redonne les mêmes choix. */
 const SEL_ORDINATEUR = 0x0d1;
 
 async function traiter(r: Requete): Promise<Reponse> {
-  const d = await charger(r.type === 'init' ? r.url : undefined);
+  const lx = await charger(r.type === 'init' ? r.url : undefined, r.type === 'init' ? r.urlCourants : undefined, r.type === 'init' ? r.urlFaciles : undefined);
+  const d = lx.complet;
   switch (r.type) {
     case 'init':
       return { id: r.id, ok: true, resultat: { nombreMots: d.nombreMots } };
+    case 'ajustements':
+      lx.ajuster(r.ajustements);
+      return { id: r.id, ok: true, resultat: true };
     case 'verifier':
-      return { id: r.id, ok: true, resultat: verifierPose(r.partie, r.poses, d) };
+      return { id: r.id, ok: true, resultat: verifierPose(r.partie, r.poses, lx) };
     case 'ordinateur': {
       const p = r.partie;
       const niveau = r.niveau ?? p.joueurs[p.tour].niveau ?? 1;
       const hasard = creerHasard(deriverGraine(p.graine, SEL_ORDINATEUR, p.historique.length));
-      return { id: r.id, ok: true, resultat: choisirCoup(p, d, niveau, hasard) };
+      // vocabulaire selon le niveau : très courant (1), courant (2), tout le dictionnaire (3) ; jamais un mot retiré
+      const filtre =
+        niveau <= 1 && lx.faciles
+          ? (m: string) => lx.facile(m)
+          : niveau === 2 && lx.courants
+            ? (m: string) => lx.courant(m)
+            : lx.aDesRetraits
+              ? (m: string) => lx.contient(m)
+              : undefined;
+      return { id: r.id, ok: true, resultat: choisirCoup(p, d, niveau, hasard, filtre) };
     }
     case 'meilleurs':
-      return { id: r.id, ok: true, resultat: meilleursCoups(r.partie, d, r.n) };
+      return { id: r.id, ok: true, resultat: meilleursCoups(r.partie, d, r.n, lx.aDesRetraits ? (m) => lx.contient(m) : undefined) };
     case 'contient':
-      return { id: r.id, ok: true, resultat: d.contient(r.mot) };
+      return { id: r.id, ok: true, resultat: lx.contient(r.mot) };
+    case 'statut':
+      return { id: r.id, ok: true, resultat: lx.statut(r.mot) };
   }
 }
 

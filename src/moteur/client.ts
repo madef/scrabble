@@ -46,7 +46,9 @@ function envoyer<K extends Requete['type']>(requete: SansId<Extract<Requete, { t
 export function init(url?: string): Promise<void> {
   if (!initialisation || url) {
     const adresse = new URL(url ?? fichier('dico/mots.bin'), location.href).href;
-    initialisation = envoyer<'init'>({ type: 'init', url: adresse }).then(() => undefined);
+    const courants = new URL(fichier('dico/courants.bin'), location.href).href;
+    const faciles = new URL(fichier('dico/faciles.bin'), location.href).href;
+    initialisation = envoyer<'init'>({ type: 'init', url: adresse, urlCourants: courants, urlFaciles: faciles }).then(() => undefined);
     initialisation.catch(() => (initialisation = null));
   }
   return initialisation;
@@ -78,6 +80,18 @@ export async function meilleurs(partie: Partie, n: number): Promise<Extract<Coup
 export async function contient(mot: string): Promise<boolean> {
   await pret();
   return envoyer<'contient'>({ type: 'contient', mot });
+}
+
+/** Mots ajoutés ou retirés par les joueurs (partagés par le serveur). */
+export async function ajuster(ajustements: { ajoutes: string[]; retires: string[] }): Promise<void> {
+  await pret();
+  await envoyer<'ajustements'>({ type: 'ajustements', ajustements });
+}
+
+/** D'où vient un mot (dictionnaire, courant, ajouté, retiré) : pour la page d'administration. */
+export async function statut(mot: string) {
+  await pret();
+  return envoyer<'statut'>({ type: 'statut', mot });
 }
 
 /** Arrête le worker (les promesses en cours sont rejetées). */

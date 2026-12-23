@@ -4,7 +4,9 @@ import { h, bouton, fenetre, icones, tuileMini, attendre } from './ui/dom';
 import { stockage, type Profil } from './ui/stockage';
 import { ecranReglages } from './ui/reglages';
 import * as moteur from './moteur/client';
-import { nouvellePartie, jouerCoup, echangePossible, JOKER } from './moteur/partie';
+import { nouvellePartie, jouerCoup, echangePossible, rejouerPartie, JOKER } from './moteur/partie';
+import { chargerCorrections, corriger, definition } from './ui/corrections';
+import { ecranAdmin } from './ui/admin';
 import { graineAleatoire } from './moteur/hasard';
 import { valeurLettre } from './moteur/regles';
 import type { Coup, Partie, Pose } from './moteur/types';
@@ -19,7 +21,7 @@ const nomNiveau = (n?: number) => NIVEAUX.find((x) => x.n === n)?.nom ?? '';
 
 let moteurPret: Promise<void> | null = null;
 function demarrerMoteur() {
-  moteurPret ??= moteur.init();
+  moteurPret ??= moteur.init().then(() => chargerCorrections().then(() => undefined));
   return moteurPret;
 }
 
@@ -251,7 +253,10 @@ async function ouvrirPartie(depart: Partie) {
       const qui = partie.joueurs[t.joueur].ordinateur ? '🖥' : '✍';
       const c = t.coup;
       const texte = c.type === 'pose' ? c.mots.map((m) => m.mot).join(', ') : c.type === 'echange' ? `échange (${c.lettres.length})` : 'passe';
-      ol.prepend(h('li', { title: `Coup ${i + 1}` }, h('span', { class: 'qui' }, qui), h('span', { class: c.type === 'pose' ? 'mot' : 'note' }, texte), h('span', { class: 'pt' }, c.type === 'pose' ? String(c.points) : '')));
+      const libelle = c.type === 'pose'
+        ? h('span', { class: 'mot' }, ...c.mots.flatMap((m, k) => [k ? ', ' : '', h('a', { href: definition(m.mot), target: '_blank', rel: 'noopener', title: 'Définition' }, m.mot)]))
+        : h('span', { class: 'note' }, texte);
+      ol.prepend(h('li', { title: `Coup ${i + 1}` }, h('span', { class: 'qui' }, qui), libelle, h('span', { class: 'pt' }, c.type === 'pose' ? String(c.points) : '')));
     });
     journal.replaceChildren(h('h3', {}, 'Journal'), partie.historique.length ? ol : h('p', { class: 'note' }, 'Aucun coup pour l’instant.'));
   }
@@ -295,8 +300,78 @@ async function ouvrirPartie(depart: Partie) {
       annonce('toi', 'À toi de jouer', v.coup.mots.map((m) => m.mot).join(' + '), ' → ', h('b', {}, `${v.coup.points} pts`), v.coup.primeTout ? ' (toutes les lettres !)' : '', '. Appuie sur « Jouer » pour valider.');
     } else {
       etatJouer(v.motsInconnus?.length ? 'Mot inconnu' : 'Pose invalide', false, true);
-      annonce('toi', 'À toi de jouer', v.motsInconnus?.length ? `Pas dans le dictionnaire : ${v.motsInconnus.join(', ')}.` : `${v.erreur}.`, ' Touche une lettre posée pour la reprendre.');
+      if (v.motsInconnus?.length) {
+        const inconnus = v.motsInconnus;
+        annonce('toi', 'À toi de jouer', `Pas dans le dictionnaire : ${inconnus.join(', ')}. `,
+          h('button', { class: 'lien-bandeau', onclick: () => accepterMots(inconnus) }, `C’est un vrai mot ? L’accepter`));
+      } else annonce('toi', 'À toi de jouer', `${v.erreur}.`, ' Touche une lettre posée pour la reprendre.');
     }
+  }
+
+  /** Le joueur affirme que ces mots existent : ils sont ajoutés pour tout le monde (visible par l'administrateur). */
+  function accepterMots(mots: string[]) {
+    const liste = mots.join(', ');
+    const f = fenetre(h('div', {},
+      h('h2', {}, mots.length > 1 ? 'Accepter ces mots ?' : 'Accepter ce mot ?'),
+      h('p', {}, `${liste} sera ajouté au dictionnaire du jeu, pour tous les joueurs. L’administrateur verra cet ajout et pourra l’annuler.`),
+      h('p', {}, ...mots.map((m) => h('a', { href: definition(m), target: '_blank', rel: 'noopener', class: 'lien' }, `Chercher ${m} dans le Wiktionnaire`))),
+      h('div', { class: 'ligne-boutons' },
+        h('button', { class: 'btn', onclick: () => f.fermer() }, 'Annuler'),
+        h('button', {
+          class: 'btn principal',
+          onclick: async () => {
+            f.fermer();
+            try {
+              for (const m of mots) await corriger(m, 'ajouter', partie.joueurs[humain].nom, `refusé pendant une partie`);
+            } catch (e) {
+              alert(`Impossible d’enregistrer : ${e instanceof Error ? e.message : e}`);
+            }
+            void apercu(vue!.poses());
+          },
+        }, 'Accepter'),
+      ),
+    ));
+  }
+
+  /** Le joueur refuse un mot de l'ordinateur : le mot est retiré pour tout le monde et l'ordinateur rejoue. */
+  function contester(coup: Extract<Coup, { type: 'pose' }>) {
+    const choix = new Set(coup.mots.slice(0, 1).map((m) => m.mot));
+    const lignes = coup.mots.map((m) => {
+      const c = h('input', { type: 'checkbox', checked: choix.has(m.mot) }) as HTMLInputElement;
+      c.addEventListener('change', () => (c.checked ? choix.add(m.mot) : choix.delete(m.mot)));
+      return h('label', { class: 'ligne-mot' }, c, h('b', {}, m.mot), h('a', { href: definition(m.mot), target: '_blank', rel: 'noopener', class: 'lien' }, 'définition'));
+    });
+    const f = fenetre(h('div', {},
+      h('h2', {}, 'Refuser le mot de l’ordinateur ?'),
+      h('p', {}, 'Le mot coché sera retiré du dictionnaire du jeu pour tous les joueurs (l’administrateur le verra). L’ordinateur reprend son coup et en joue un autre.'),
+      ...lignes,
+      h('div', { class: 'ligne-boutons', style: { marginTop: '12px' } },
+        h('button', { class: 'btn', onclick: () => f.fermer() }, 'Annuler'),
+        h('button', {
+          class: 'btn principal',
+          onclick: async () => {
+            if (!choix.size) return;
+            f.fermer();
+            try {
+              for (const m of choix) await corriger(m, 'retirer', partie.joueurs[humain].nom, `joué par l’ordinateur`);
+            } catch (e) {
+              alert(`Impossible d’enregistrer : ${e instanceof Error ? e.message : e}`);
+              return;
+            }
+            const dernierTour = partie.historique[partie.historique.length - 1];
+            // l'ordinateur reprend son coup seulement si c'est encore le dernier coup joué
+            if (dernierTour?.joueur === ordi && JSON.stringify(dernierTour.coup) === JSON.stringify(coup)) {
+              const ordre = vue!.ordreChevalet().concat(vue!.poses().map((p) => (p.joker ? JOKER : p.lettre)));
+              partie = rejouerPartie(partie, partie.historique.length - 1);
+              stockage.enregistrerPartieEnCours(partie);
+              dernierOrdi = [];
+              dessiner(true, ordre);
+              await jouerOrdinateur();
+            }
+          },
+        }, 'Refuser'),
+      ),
+    ));
   }
 
   async function appliquer(coup: Coup) {
@@ -335,7 +410,8 @@ async function ouvrirPartie(depart: Partie) {
     await appliquer(coup);
     dernierOrdi =
       coup.type === 'pose'
-        ? ['L’ordinateur a joué ', h('b', {}, coup.mots.map((m) => m.mot).join(', ')), ` (${coup.points} pts).`]
+        ? ['L’ordinateur a joué ', h('b', {}, coup.mots.map((m) => m.mot).join(', ')), ` (${coup.points} pts). `,
+            h('button', { class: 'lien-bandeau', onclick: () => contester(coup) }, 'Contester'), ' ']
         : coup.type === 'echange'
           ? [`L’ordinateur a échangé ${coup.lettres.length} lettre${coup.lettres.length > 1 ? 's' : ''}.`]
           : ['L’ordinateur a passé son tour.'];
@@ -450,6 +526,7 @@ for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev
 
 const params = new URLSearchParams(location.search);
 if (params.has('maquette')) void maquette(Number(params.get('maquette')) || 0);
+else if (location.pathname.replace(/\/+$/, '') === '/admin') void ecranAdmin(app);
 else accueil();
 
 /** Pour les maquettes et les essais : une partie avancée de n coups (joués par l'ordinateur des deux côtés). */

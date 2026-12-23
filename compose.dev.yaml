@@ -1,5 +1,6 @@
-# Dev de Lettre sur bud (compte dev, Docker rootless), publié par le tunnel de dev (bud-dev) :
-# https://dev-lettre.deflotte.fr -> http://lettre-dev-web:80
+# Dev de Lettre sur bud (compte dev, Docker rootless), publié par le tunnel de dev (bud-dev) derrière
+# Cloudflare Access : https://dev-lettre.deflotte.fr -> http://lettre-dev-web:80
+# web : le jeu (fichiers statiques) ; /api/ est relayé vers api (corrections partagées du dictionnaire).
 services:
   web:
     container_name: lettre-dev-web
@@ -8,7 +9,24 @@ services:
       dockerfile: docker/Dockerfile
     image: lettre-dev/web:local
     restart: unless-stopped
-    networks: [dev-proxy]
+    depends_on: [api]
+    networks: [dev-proxy, interne]
+  api:
+    container_name: lettre-dev-api
+    image: node:22-alpine
+    working_dir: /app
+    command: ["node", "serveur.mjs"]
+    environment:
+      DONNEES: /donnees
+      ADMINS: ${LETTRE_ADMINS:-}
+    volumes:
+      - ./serveur:/app:ro
+      - donnees:/donnees
+    restart: unless-stopped
+    networks: [interne]
+volumes:
+  donnees:
 networks:
   dev-proxy:
     external: true
+  interne: {}

@@ -262,7 +262,7 @@ export function controlerPose(partie: Partie, poses: Pose[]): string | null {
 }
 
 /** Vérification complète d'une pose du joueur au trait (règles + dictionnaire + points). */
-export function verifierPose(partie: Partie, poses: Pose[], dico: Dictionnaire): Verification {
+export function verifierPose(partie: Partie, poses: Pose[], dico: Pick<Dictionnaire, 'contient'>): Verification {
   const erreur = controlerPose(partie, poses);
   if (erreur) return { ok: false, erreur };
   const ev = evaluerPose(partie.grille, partie.regles, poses, true);
