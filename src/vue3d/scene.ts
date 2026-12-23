@@ -817,6 +817,12 @@ export class Vue3D {
       this.signaler();
       return;
     }
+    // vue de dessus : le chevalet est la barre 2D en bas de l'écran ; une lettre lâchée hors d'une case libre y retourne
+    if (this.vueDeDessus && !('chevalet' in g.t.ou)) {
+      this.versChevalet(g.t, this.premierEmplacementLibre());
+      this.signaler();
+      return;
+    }
     // ailleurs : retour à sa place
     if ('chevalet' in g.t.ou) this.versChevalet(g.t, g.t.ou.chevalet);
     else this.versCase(g.t, g.t.ou.ligne, g.t.ou.colonne);
@@ -853,6 +859,8 @@ export class Vue3D {
   // ------------------------------------------------------------------ caméra
   basculerVue(dessus?: boolean) {
     this.vueDeDessus = dessus ?? !this.vueDeDessus;
+    // vue de dessus : la vue pour jouer, fixe ; on ne tourne autour du plateau qu'en vue 3D
+    this.controles.enableRotate = !this.vueDeDessus;
     this.chevaletGroupe.visible = !this.vueDeDessus;
     this.chevaletAdverse.visible = !this.vueDeDessus;
     this.cadrer();

@@ -172,7 +172,7 @@ async function ouvrirPartie(depart: Partie) {
     h('div', { class: 'hud-haut' },
       h('button', { class: 'btn icone', title: 'Accueil', 'aria-label': 'Accueil', html: icones.menu, onclick: () => { vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }),
       scoreH, scoreO, h('div', { class: 'espace' }), sac,
-      h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => { vue!.basculerVue(); rendreChevalet2d(); majMarges(); } }),
+      h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => { localStorage.setItem('lettre.vue', vue!.basculerVue() ? 'dessus' : '3d'); rendreChevalet2d(); majMarges(); } }),
       h('button', { class: 'btn icone', title: 'Journal des coups', html: icones.journal, onclick: () => (journal.hidden = !journal.hidden) }),
     ),
     message, journal, panneauIdees, bulle,
@@ -182,6 +182,8 @@ async function ouvrirPartie(depart: Partie) {
   app.append(ecran);
 
   let verifSeq = 0;
+  let avant2d: Set<number> | null = null; // lettres présentes dans le chevalet 2D au dernier affichage
+  let bulleAncre: Pose[] = [];
   let bandeauReplie = localStorage.getItem('lettre.bandeau-replie') === '1';
   let dernierOrdi: Array<Node | string> = []; // ce que l'ordinateur vient de faire, rappelé dans le bandeau
   let coupPret: Extract<Coup, { type: 'pose' }> | null = null;
@@ -193,6 +195,8 @@ async function ouvrirPartie(depart: Partie) {
   });
   await Promise.all([vue.charger(), document.fonts.ready, demarrerMoteur()]);
   vue.construirePlateau(partie.regles);
+  // la vue de dessus est la vue pour jouer : c'est celle qu'on ouvre, sauf si le joueur a choisi la 3D
+  vue.basculerVue(localStorage.getItem('lettre.vue') !== '3d');
   if (params.has('maquette')) Object.assign(window, { vue, partieTest: () => partie, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
   const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
   function majMarges() {
@@ -345,7 +349,6 @@ async function ouvrirPartie(depart: Partie) {
   }
 
   // ------------------------------------------------------------ bulle posée sur le plateau
-  let bulleAncre: Pose[] = [];
   function montrerBulle(poses: Pose[], ...contenu: Array<Node | string>) {
     bulleAncre = poses;
     bulle.replaceChildren(h('div', {}, ...contenu));
@@ -372,7 +375,6 @@ async function ouvrirPartie(depart: Partie) {
   }
 
   // ------------------------------------------------------------ chevalet en 2D (vue de dessus)
-  let avant2d: Set<number> | null = null;
   function rendreChevalet2d() {
     const v = vue;
     const actif = !!v && v.dessus;
