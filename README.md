@@ -45,4 +45,5 @@ sur le réseau `dev-proxy`, publié par le tunnel Cloudflare `bud-dev` :
 - Corrections des joueurs (mot accepté / refusé pendant une partie) : `serveur/serveur.mjs`, partagées par tous,
   journal et annulation sur `/admin`. Accès : bouton « M'envoyer un lien de connexion » ; le lien (15 min, usage unique)
   part toujours à l'adresse fixée dans `serveur/serveur.mjs` et ouvre une session de 30 jours. Envoi par SMTP :
-  `serveur/courriel.env` (hors Git, modèle `serveur/courriel.exemple.env`).
+  `serveur/courriel.env` (hors Git, modèle `serveur/courriel.exemple.env`). Sans courriel (dev) : lien fabriqué à la
+  main avec `docker exec lettre-dev-api node lien.mjs`. Supprimer `/donnees/acces.json` révoque toutes les sessions.

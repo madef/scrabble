@@ -103,7 +103,17 @@ function emailDe(req) {
   const e = req.headers['cf-access-authenticated-user-email'];
   return typeof e === 'string' && e ? e.toLowerCase() : null;
 }
+/** Relit les accès sur le disque (un lien a pu être fabriqué à la main avec `node lien.mjs`). */
+function relireAcces() {
+  try {
+    acces = JSON.parse(readFileSync(FICHIER_ACCES, 'utf8'));
+  } catch {
+    acces = { liens: {}, sessions: {} }; // fichier supprimé = tous les accès révoqués
+  }
+}
+
 function estAdmin(req) {
+  relireAcces();
   const jeton = cookie(req, 'lettre_admin');
   if (!jeton) return false;
   const fin = acces.sessions[empreinte(jeton)];
@@ -159,6 +169,8 @@ createServer(async (req, res) => {
       if (url.pathname === '/api/admin/moi') return repondre(res, 200, { admin: estAdmin(req), courriel: courrielConfigure() });
 
       if (req.method === 'POST' && url.pathname === '/api/admin/lien') {
+        if (!courrielConfigure()) return repondre(res, 503, { erreur: 'l’envoi de courriels n’est pas encore configuré' });
+        relireAcces();
         // au plus 3 liens par quart d'heure, quel que soit le demandeur
         const maintenant = Date.now();
         derniersLiens = derniersLiens.filter((t) => t > maintenant - DUREE_LIEN);
@@ -178,6 +190,7 @@ createServer(async (req, res) => {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/admin/connexion') {
+        relireAcces();
         const c = await lireCorps(req);
         const cle = empreinte(c.jeton ?? '');
         const fin = acces.liens[cle];
