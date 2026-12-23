@@ -7,15 +7,18 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      target: web
     image: lettre-dev/web:local
     restart: unless-stopped
     depends_on: [api]
     networks: [dev-proxy, interne]
   api:
     container_name: lettre-dev-api
-    image: node:22-alpine
-    working_dir: /app
-    command: ["node", "serveur.mjs"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: api
+    image: lettre-dev/api:local
     environment:
       DONNEES: /donnees
       ORIGINE: https://dev-lettre.deflotte.fr
@@ -25,7 +28,6 @@ services:
       - path: ./serveur/courriel.env
         required: false
     volumes:
-      - ./serveur:/app:ro
       - donnees:/donnees
     restart: unless-stopped
     networks: [interne]

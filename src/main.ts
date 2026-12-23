@@ -8,6 +8,7 @@ import { nouvellePartie, jouerCoup, echangePossible, rejouerPartie, JOKER } from
 import { chargerCorrections, corriger, definition } from './ui/corrections';
 import { ecranAdmin } from './ui/admin';
 import { ouvrirRevue } from './ui/revue';
+import * as enligne from './ui/enligne';
 import { graineAleatoire } from './moteur/hasard';
 import { valeurLettre } from './moteur/regles';
 import type { Coup, Partie, Pose } from './moteur/types';
@@ -44,6 +45,8 @@ function accueil() {
       const nom = champ.value.trim();
       if (!nom) return champ.focus();
       stockage.enregistrerProfil({ nom, creeLe: new Date().toISOString(), niveau: 1 });
+      const invite = new URLSearchParams(location.search).get('partie');
+      if (invite) return void ouvrirSalle(invite);
       accueil();
     };
     champ.addEventListener('keydown', (e) => e.key === 'Enter' && valider());
@@ -62,7 +65,7 @@ function accueil() {
   void demarrerMoteur(); // le dictionnaire se charge pendant qu'on choisit
   const parties = stockage.parties();
   const gagnees = parties.filter((p) => resultat(p) > 0).length;
-  const meilleur = parties.reduce((m, p) => Math.max(m, p.joueurs[0].score), 0);
+  const meilleur = parties.reduce((m, p) => Math.max(m, p.joueurs[p.moi ?? 0].score), 0);
   ecran.append(h('p', { class: 'sous-titre' }, `Bonjour ${profil.nom} !`));
 
   const enCours = stockage.partieEnCours();
@@ -98,6 +101,39 @@ function accueil() {
   );
   ecran.append(jeu);
 
+  // ---- partie à deux, par lien
+  const salles = Object.entries(enligne.sallesGardees()).filter(([, x]) => !x.finie).sort((a, b) => b[1].cree.localeCompare(a[1].cree));
+  const btnInviter = h('button', { class: 'btn principal' }, 'Créer une partie et inviter') as HTMLButtonElement;
+  btnInviter.addEventListener('click', async () => {
+    btnInviter.disabled = true;
+    try {
+      const rep = await enligne.creer(profil.nom);
+      enligne.garderSalle({ id: rep.id, jeton: rep.jeton });
+      history.replaceState(null, '', `/?partie=${rep.id}`);
+      await ouvrirPartie(rep.partie, { id: rep.id, jeton: rep.jeton }, rep.version, rep.complet);
+    } catch (e) {
+      alert(`Impossible de créer la partie : ${e instanceof Error ? e.message : e}`);
+      btnInviter.disabled = false;
+    }
+  });
+  ecran.append(
+    h('div', { class: 'panneau' },
+      h('h2', {}, 'Jouer avec quelqu’un'),
+      h('p', { class: 'note' }, 'Sans compte : tu crées la partie, tu envoies le lien, et vous jouez chacun votre tour, quand vous voulez.'),
+      salles.length
+        ? h('ul', { class: 'liste-parties', style: { marginBottom: '12px' } },
+            ...salles.slice(0, 8).map(([id, x]) =>
+              h('li', { class: 'cliquable', onclick: () => void ouvrirSalle(id) },
+                h('span', {}, x.adversaire ? `Contre ${x.adversaire}` : 'En attente d’un joueur', ' · ', h('span', { class: 'note' }, new Date(x.cree).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }))),
+                h('span', { class: 'note' }, 'reprendre ›'),
+              ),
+            ),
+          )
+        : null,
+      h('div', { class: 'ligne-boutons' }, btnInviter),
+    ),
+  );
+
   if (parties.length) {
     ecran.append(
       h('div', { class: 'panneau' },
@@ -111,8 +147,9 @@ function accueil() {
           ...parties.slice(0, 30).map((p) => {
             const r = resultat(p);
             return h('li', { class: 'cliquable', title: 'Revoir mes coups', onclick: () => void ouvrirRevue(app, p, accueil) },
-              h('span', {}, new Date(p.debut).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), ' · ', h('span', { class: 'note' }, nomNiveau(p.joueurs[1].niveau))),
-              h('span', { class: r > 0 ? 'gagne' : r < 0 ? 'perdu' : '' }, `${p.joueurs[0].score} – ${p.joueurs[1].score}`, h('small', { class: 'note' }, '  revoir ›')),
+              h('span', {}, new Date(p.debut).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }), ' · ',
+                h('span', { class: 'note' }, p.moi === undefined ? nomNiveau(p.joueurs[1].niveau) : `contre ${p.joueurs[1 - p.moi].nom}`)),
+              h('span', { class: r > 0 ? 'gagne' : r < 0 ? 'perdu' : '' }, `${p.joueurs[p.moi ?? 0].score} – ${p.joueurs[1 - (p.moi ?? 0)].score}`, h('small', { class: 'note' }, '  revoir ›')),
             );
           }),
         ),
@@ -136,17 +173,23 @@ function accueil() {
   app.append(ecran);
 }
 
+/** Écart de score du point de vue du joueur de ce navigateur. */
 function resultat(p: Partie) {
-  return p.joueurs[0].score - p.joueurs[1].score;
+  const m = p.moi ?? 0;
+  return p.joueurs[m].score - p.joueurs[1 - m].score;
 }
 
 // ======================================================================== jeu
 let vue: Vue3D | null = null;
 
-async function ouvrirPartie(depart: Partie) {
+async function ouvrirPartie(depart: Partie, salle?: enligne.Salle, versionDepart = 0, completDepart = true) {
   app.replaceChildren();
   let partie = depart;
-  const humain = partie.joueurs.findIndex((j) => !j.ordinateur);
+  const humain = salle ? (partie.moi ?? 0) : partie.joueurs.findIndex((j) => !j.ordinateur);
+  let version = versionDepart;
+  let complet = completDepart;
+  let ecranActif = true; // faux quand on quitte la partie : arrête l'attente du coup adverse
+  const nomAdv = () => (salle ? partie.joueurs[1 - humain].nom : 'l’ordinateur');
   const ordi = 1 - humain;
 
   const toile = h('div', { class: 'toile' });
@@ -162,7 +205,7 @@ async function ouvrirPartie(depart: Partie) {
   const btnRappeler = bouton('', icones.rappeler, 'Reprendre', () => vue!.rappeler(), 'Reprendre les lettres posées');
   const btnMelanger = bouton('', icones.melanger, 'Mélanger', () => { vue!.melanger(); rendreChevalet2d(); });
   // mode débutant : un bouton d'aide, sans limite
-  const debutant = (partie.joueurs[ordi].niveau ?? 1) <= 1;
+  const debutant = !salle && (partie.joueurs[ordi].niveau ?? 1) <= 1;
   const btnIndice = bouton('indice', icones.indice, 'Indice', () => void ouvrirIdees(), 'Des idées de mots');
   const barre = h('div', { class: 'barre' }, btnRappeler, btnMelanger, btnEchanger, btnPasser, debutant ? btnIndice : null, boutonJouer);
   const panneauIdees = h('div', { class: 'idees', hidden: true });
@@ -171,9 +214,10 @@ async function ouvrirPartie(depart: Partie) {
   const ecran = h('div', { class: 'jeu' },
     toile,
     h('div', { class: 'hud-haut' },
-      h('button', { class: 'btn icone', title: 'Accueil', 'aria-label': 'Accueil', html: icones.menu, onclick: () => { vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }),
+      h('button', { class: 'btn icone', title: 'Accueil', 'aria-label': 'Accueil', html: icones.menu, onclick: () => { ecranActif = false; history.replaceState(null, '', '/'); vue?.rendu.setAnimationLoop(null); vue?.rendu.dispose(); vue = null; accueil(); } }),
       scoreH, scoreO, h('div', { class: 'espace' }), sac,
       h('button', { class: 'btn icone', title: 'Vue de dessus / inclinée', html: icones.vue, onclick: () => { localStorage.setItem('lettre.vue', vue!.basculerVue() ? 'dessus' : '3d'); rendreChevalet2d(); majMarges(); } }),
+      salle ? h('button', { class: 'btn icone', title: 'Lien de la partie', 'aria-label': 'Lien de la partie', onclick: () => partager() }, '🔗') : null,
       h('button', { class: 'btn icone', title: 'Journal des coups', html: icones.journal, onclick: () => (journal.hidden = !journal.hidden) }),
     ),
     message, journal, panneauIdees, bulle,
@@ -198,7 +242,7 @@ async function ouvrirPartie(depart: Partie) {
   vue.construirePlateau(partie.regles);
   // la 3D est la vue d'ouverture ; si le joueur est passé en vue de dessus, il y reste d'une partie à l'autre
   vue.basculerVue(localStorage.getItem('lettre.vue') === 'dessus');
-  if (params.has('maquette')) Object.assign(window, { vue, partieTest: () => partie, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
+  if (params.has('maquette') || localStorage.getItem('lettre.essai')) Object.assign(window, { vue, partieTest: () => partie, meilleur: () => moteur.meilleurs(partie, 1), grille: () => partie.grille.map((l) => l.map((c) => (c ? (c.joker ? c.lettre.toLowerCase() : c.lettre) : '.')).join(' ')) });
   const hudHaut = ecran.querySelector('.hud-haut') as HTMLElement;
   function majMarges() {
     if (!vue) return;
@@ -213,7 +257,8 @@ async function ouvrirPartie(depart: Partie) {
   chargement.classList.add('fini');
   setTimeout(() => chargement.remove(), 600);
   consigne();
-  if (partie.joueurs[partie.tour].ordinateur && !partie.terminee) void jouerOrdinateur();
+  if (partie.tour !== humain && !partie.terminee) void tourAdverse();
+  else if (salle && !complet) void surveillerArrivee();
   else if (partie.terminee) finDePartie();
 
   function dernieresCases(): Array<[number, number]> {
@@ -264,7 +309,7 @@ async function ouvrirPartie(depart: Partie) {
       );
     };
     carte(scoreH, humain, partie.joueurs[humain].nom);
-    carte(scoreO, ordi, innerWidth < 640 ? 'Ordinateur' : `Ordinateur · ${nomNiveau(partie.joueurs[ordi].niveau)}`);
+    carte(scoreO, ordi, salle ? partie.joueurs[ordi].nom : innerWidth < 640 ? 'Ordinateur' : `Ordinateur · ${nomNiveau(partie.joueurs[ordi].niveau)}`);
     sac.replaceChildren(h('b', {}, String(partie.sac.length)), 'dans le sac');
     btnEchanger.disabled = !echangePossible(partie) || partie.tour !== humain;
     btnPasser.disabled = partie.tour !== humain || partie.terminee;
@@ -447,7 +492,7 @@ async function ouvrirPartie(depart: Partie) {
     const dans = (coup: Extract<Coup, { type: 'pose' }>) => coup.mots.some((m) => m.cases.some(([a, b]) => a === l && b === c));
     const dernier = partie.historique[partie.historique.length - 1];
     // le mot que l'ordinateur vient de jouer : on peut le refuser
-    if (dernier?.joueur === ordi && dernier.coup.type === 'pose' && partie.tour === humain && !partie.terminee && dans(dernier.coup)) {
+    if (!salle && dernier?.joueur === ordi && dernier.coup.type === 'pose' && partie.tour === humain && !partie.terminee && dans(dernier.coup)) {
       const coup = dernier.coup;
       const f = fenetre(h('div', {},
         h('h2', {}, `${coup.mots[0]?.mot ?? ''} : ${coup.points} points`),
@@ -603,9 +648,121 @@ async function ouvrirPartie(depart: Partie) {
   }
 
   async function appliquer(coup: Coup) {
+    if (salle) {
+      // partie à deux : c'est le serveur qui joue le coup et rend la suite
+      const rep = await enligne.jouer(salle, coup.type === 'pose' ? { type: 'pose', poses: coup.poses } : coup);
+      partie = rep.partie;
+      version = rep.version;
+      complet = rep.complet;
+      if (partie.terminee) {
+        stockage.archiver(partie);
+        enligne.garderSalle(salle, { finie: true });
+      }
+      return;
+    }
     partie = jouerCoup(partie, coup);
     stockage.enregistrerPartieEnCours(partie.terminee ? null : partie);
     if (partie.terminee) stockage.archiver(partie);
+  }
+
+  function tourAdverse() {
+    return salle ? attendreAdversaire() : jouerOrdinateur();
+  }
+
+  /** Lien à envoyer à l'autre joueur. */
+  function partager() {
+    if (!salle) return;
+    const lien = enligne.lienDe(salle.id);
+    const champ = h('input', { type: 'text', readonly: true, value: lien, onclick: (e: Event) => (e.target as HTMLInputElement).select() }) as HTMLInputElement;
+    const copie = h('button', { class: 'btn' }, 'Copier le lien');
+    copie.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(lien); } catch { champ.select(); document.execCommand('copy'); }
+      copie.textContent = 'Copié ✓';
+    });
+    const f = fenetre(h('div', {},
+      h('h2', {}, 'Invite quelqu’un'),
+      h('p', {}, 'Envoie ce lien à la personne avec qui tu veux jouer. Elle l’ouvre, donne son prénom, et la partie commence. Vous jouez chacun votre tour, pas besoin d’être connectés en même temps.'),
+      h('div', { class: 'champ' }, champ),
+      h('div', { class: 'ligne-boutons' },
+        copie,
+        navigator.share ? h('button', { class: 'btn principal', onclick: () => void navigator.share({ title: 'Lettre', text: 'Une partie de Lettre ?', url: lien }).catch(() => {}) }, 'Envoyer…') : '',
+        h('button', { class: 'btn', onclick: () => f.fermer() }, 'Fermer'),
+      ),
+    ));
+  }
+
+  /** C'est à moi de jouer, mais l'autre n'a pas encore ouvert le lien : on guette son arrivée (son nom). */
+  async function surveillerArrivee() {
+    while (ecranActif && salle && !complet) {
+      await attendre(4000);
+      if (!ecranActif) return;
+      try {
+        const rep = await enligne.lireSiChange(salle, version);
+        if (rep && partie.tour === humain) {
+          version = rep.version;
+          complet = rep.complet;
+          const garde = vue!.ordreChevalet();
+          const enCours = vue!.poses();
+          if (!enCours.length) { partie = rep.partie; dessiner(true, garde); consigne(); }
+          else partie.joueurs[ordi].nom = rep.partie.joueurs[ordi].nom;
+          if (complet) enligne.garderSalle(salle, { adversaire: partie.joueurs[ordi].nom });
+        }
+      } catch { /* réseau : on réessaiera */ }
+    }
+  }
+
+  /** Tour de l'autre joueur : on demande régulièrement au serveur s'il a joué. */
+  async function attendreAdversaire() {
+    if (!salle) return;
+    const v = vue!;
+    v.verrouille = true;
+    barre.style.opacity = '0.6';
+    const afficherAttente = () => annonce('ordi', complet ? `C’est à ${nomAdv()} de jouer` : 'En attente du deuxième joueur',
+      complet ? 'Tu verras son coup dès qu’il aura joué.' : 'Il doit ouvrir ton lien. ',
+      complet ? '' : h('button', { class: 'lien-bandeau', onclick: partager }, 'Renvoyer le lien'));
+    afficherAttente();
+    while (ecranActif) {
+      await attendre(3000);
+      if (!ecranActif) return;
+      let rep: enligne.Vue | null = null;
+      try {
+        rep = await enligne.lireSiChange(salle, version);
+      } catch { continue; }
+      if (!rep) continue;
+      version = rep.version;
+      complet = rep.complet;
+      const nouvelle = rep.partie;
+      const nouveaux = nouvelle.historique.slice(partie.historique.length);
+      const coup = nouveaux.filter((t) => t.joueur !== humain).pop()?.coup;
+      if (coup?.type === 'pose') {
+        annonce('ordi', `C’est à ${nouvelle.joueurs[ordi].nom} de jouer`, 'Mot posé : ', h('b', {}, coup.mots[0]?.mot ?? ''), '…');
+        await v.animerPoseAdverse(coup.poses);
+        await attendre(300);
+      }
+      const ordre = v.ordreChevalet();
+      partie = nouvelle;
+      if (complet) enligne.garderSalle(salle, { adversaire: partie.joueurs[ordi].nom });
+      if (coup) {
+        const nom = partie.joueurs[ordi].nom;
+        dernierOrdi =
+          coup.type === 'pose' ? [`${nom} a joué `, h('b', {}, coup.mots.map((m) => m.mot).join(', ')), ` (${coup.points} pts).`]
+          : coup.type === 'echange' ? [`${nom} a échangé ${coup.lettres.length} lettre${coup.lettres.length > 1 ? 's' : ''}.`]
+          : [`${nom} a passé son tour.`];
+      }
+      dessiner(true, ordre);
+      if (partie.terminee) {
+        stockage.archiver(partie);
+        enligne.garderSalle(salle, { finie: true });
+        break;
+      }
+      if (partie.tour === humain) break;
+      afficherAttente(); // toujours à lui (il vient seulement d'arriver, par exemple)
+    }
+    if (!ecranActif) return;
+    consigne();
+    v.verrouille = false;
+    barre.style.opacity = '';
+    if (partie.terminee) finDePartie();
   }
 
   async function jouerHumain() {
@@ -615,11 +772,17 @@ async function ouvrirPartie(depart: Partie) {
     const coup = coupPret;
     coupPret = null;
     etatJouer('Jouer', false);
-    await appliquer(coup);
+    try {
+      await appliquer(coup);
+    } catch (e) {
+      alert(`Le coup n’a pas pu être joué : ${e instanceof Error ? e.message : e}`);
+      void apercu(vue!.poses());
+      return;
+    }
     localStorage.setItem('lettre.a-joue', '1');
     dessiner(true, ordre);
     if (partie.terminee) return finDePartie();
-    await jouerOrdinateur();
+    await tourAdverse();
   }
 
   async function jouerOrdinateur() {
@@ -680,7 +843,7 @@ async function ouvrirPartie(depart: Partie) {
       await appliquer({ type: 'echange', lettres: [...choisies].map((i) => lettres[i]) });
       dessiner(true, garde);
       if (partie.terminee) return finDePartie();
-      await jouerOrdinateur();
+      await tourAdverse();
     });
   }
 
@@ -698,7 +861,7 @@ async function ouvrirPartie(depart: Partie) {
             await appliquer({ type: 'passe' });
             dessiner(true, ordre);
             if (partie.terminee) return finDePartie();
-            await jouerOrdinateur();
+            await tourAdverse();
           },
         }, 'Passer'),
       ),
@@ -711,12 +874,12 @@ async function ouvrirPartie(depart: Partie) {
     annonce('fin', 'Partie terminée', r > 0 ? 'Tu as gagné !' : r < 0 ? 'L’ordinateur a gagné.' : 'Égalité.');
     const aj = partie.ajustementsFin ?? [0, 0];
     const f = fenetre(h('div', { class: 'resultat-fin' },
-      h('h2', {}, r > 0 ? 'Victoire !' : r < 0 ? 'L’ordinateur gagne' : 'Égalité'),
+      h('h2', {}, r > 0 ? 'Victoire !' : r < 0 ? (salle ? `${partie.joueurs[ordi].nom} gagne` : 'L’ordinateur gagne') : 'Égalité'),
       h('div', { class: 'grand' }, `${partie.joueurs[humain].score} – ${partie.joueurs[ordi].score}`),
       h('table', {},
         h('tr', {}, h('td', {}, 'Coups joués'), h('td', {}, String(partie.historique.length))),
         h('tr', {}, h('td', {}, 'Ton meilleur coup'), h('td', {}, meilleurCoup(humain))),
-        h('tr', {}, h('td', {}, 'Lettres restantes (toi / ordi)'), h('td', {}, `${aj[humain] >= 0 ? '+' : ''}${aj[humain]} / ${aj[ordi] >= 0 ? '+' : ''}${aj[ordi]}`)),
+        h('tr', {}, h('td', {}, salle ? 'Lettres restantes (toi / lui)' : 'Lettres restantes (toi / ordi)'), h('td', {}, `${aj[humain] >= 0 ? '+' : ''}${aj[humain]} / ${aj[ordi] >= 0 ? '+' : ''}${aj[ordi]}`)),
       ),
       h('div', { class: 'ligne-boutons' },
         h('button', { class: 'btn', onclick: () => { f.fermer(); } }, 'Voir le plateau'),
@@ -755,7 +918,33 @@ function choisirJoker(): Promise<string | null> {
 for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 
 const params = new URLSearchParams(location.search);
+/** Ouvre une partie à deux : on la reprend si ce navigateur y joue déjà, sinon on la rejoint comme deuxième joueur. */
+async function ouvrirSalle(id: string) {
+  const profil = stockage.profil();
+  if (!profil) return accueil(); // d'abord le prénom ; le lien reste dans l'adresse et on y revient ensuite
+  const garde = enligne.sallesGardees()[id];
+  try {
+    if (garde) {
+      const salle = { id, jeton: garde.jeton };
+      const rep = await enligne.lire(salle);
+      history.replaceState(null, '', `/?partie=${id}`);
+      return await ouvrirPartie(rep.partie, salle, rep.version, rep.complet);
+    }
+    const rep = await enligne.rejoindre(id, profil.nom);
+    const salle = { id, jeton: rep.jeton };
+    enligne.garderSalle(salle, { adversaire: rep.partie.joueurs[0].nom });
+    return await ouvrirPartie(rep.partie, salle, rep.version, rep.complet);
+  } catch (e) {
+    const code = (e as { code?: number }).code;
+    if (code === 404 && garde) enligne.oublierSalle(id);
+    history.replaceState(null, '', '/');
+    accueil();
+    alert(code === 409 ? 'Cette partie a déjà ses deux joueurs. Demande un nouveau lien.' : code === 404 ? 'Cette partie n’existe plus.' : `Impossible d’ouvrir la partie : ${e instanceof Error ? e.message : e}`);
+  }
+}
+
 if (params.has('maquette')) void maquette(Number(params.get('maquette')) || 0);
+else if (params.get('partie')) void ouvrirSalle(params.get('partie')!);
 else if (location.pathname.replace(/\/+$/, '') === '/admin') void ecranAdmin(app);
 else accueil();
 

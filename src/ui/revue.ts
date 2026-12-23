@@ -12,7 +12,7 @@ type CoupPose = Extract<Coup, { type: 'pose' }>;
 
 export async function ouvrirRevue(app: HTMLElement, partie: Partie, retour: () => void) {
   app.replaceChildren();
-  const humain = partie.joueurs.findIndex((j) => !j.ordinateur);
+  const humain = partie.moi ?? partie.joueurs.findIndex((j) => !j.ordinateur);
   const ordi = 1 - humain;
   // les tours du joueur, dans l'ordre
   const tours = partie.historique.map((t, i) => ({ t, i })).filter((x) => x.t.joueur === humain);

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dico": "node outils/construire-dico.mjs && node outils/construire-dico.mjs outils/mots-courants.txt public/dico/courants.bin && node outils/construire-dico.mjs outils/mots-faciles.txt public/dico/faciles.bin",
+    "serveur": "rolldown src/serveur/moteur.ts --file serveur/moteur.mjs --format esm --platform node",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run"

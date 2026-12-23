@@ -18,6 +18,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { envoyerCourriel, courrielConfigure } from './courriel.mjs';
+import { routeParties } from './parties.mjs';
 
 const ADMIN = 'maxence@deflotte.fr';
 /** adresse publique du site, pour fabriquer le lien (jamais déduite de la requête) */
@@ -154,6 +155,12 @@ createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const ip = String(req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress ?? '');
     if (req.method === 'GET' && url.pathname === '/api/mots') return repondre(res, 200, etat());
+
+    if (url.pathname.startsWith('/api/parties')) {
+      if (req.method === 'POST' && tropDeDemandes(ip)) return repondre(res, 429, { erreur: 'trop de demandes, réessaie dans une minute' });
+      const r = await routeParties(req, url, lireCorps, etat);
+      if (r) return repondre(res, r[0], r[1]);
+    }
 
     if (req.method === 'POST' && url.pathname === '/api/mots') {
       if (tropDeDemandes(ip)) return repondre(res, 429, { erreur: 'trop de demandes, réessaie dans une minute' });
