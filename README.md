@@ -49,3 +49,13 @@ Boule de cristal : `src/vue3d/orbe.ts`.
   `serveur/courriel.env` (hors Git, modèle `serveur/courriel.exemple.env`). Sans courriel (dev) : lien fabriqué à la
   main avec `docker exec lettre-dev-api node lien.mjs`. Supprimer `/donnees/acces.json` révoque toutes les sessions.
 
+
+## Production sur bud
+
+`compose.bud.yaml` (projet `lettre`, conteneurs `lettre-web` et `lettre-api`, données dans le volume `lettre_donnees`).
+Dossier `/srv/prod/apps/lettre`, site Caddy `sites/lettre.caddy` dans madef/bud-edge, route `lettre.deflotte.fr` du
+tunnel `bud`. Ligne de la liste blanche de bud-admin (`/etc/bud-admin/services.conf`) :
+
+    lettre|/srv/prod/apps/lettre|main|lettre|-|--project-directory . -f compose.bud.yaml|-
+
+Lien d'administration sans courriel : `docker exec lettre-api node lien.mjs`.

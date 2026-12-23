@@ -1,0 +1,40 @@
+# Production de Lettre sur bud (compte prod) : https://lettre.deflotte.fr
+# Cloudflare Tunnel (bud) -> Caddy (réseau « edge », sites/lettre.caddy de bud-edge) -> lettre-web:80.
+# web : le jeu (fichiers statiques) ; /api/ est relayé vers api (corrections du dictionnaire, admin, parties à deux).
+# Livraison : bud-admin (service « lettre »), soit `docker compose -f compose.bud.yaml up -d --build`.
+name: lettre
+services:
+  web:
+    container_name: lettre-web
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: web
+    image: lettre/web:local
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [edge, interne]
+  api:
+    container_name: lettre-api
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: api
+    image: lettre/api:local
+    environment:
+      DONNEES: /donnees
+      ORIGINE: https://lettre.deflotte.fr
+    # courriels de connexion à l'administration : serveur/courriel.env (hors Git), voir serveur/courriel.exemple.env
+    env_file:
+      - path: ./serveur/courriel.env
+        required: false
+    volumes:
+      - donnees:/donnees
+    restart: unless-stopped
+    networks: [interne]
+volumes:
+  donnees:
+networks:
+  edge:
+    external: true
+  interne: {}
